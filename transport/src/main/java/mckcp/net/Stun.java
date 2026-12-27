@@ -53,25 +53,31 @@ public final class Stun {
 
         long deadline = System.currentTimeMillis() + timeoutMs;
         byte[] buf = new byte[1500];
-        while (true) {
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0) {
-                throw new SocketTimeoutException("stun timeout: " + server);
+        try {
+            while (true) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) {
+                    throw new SocketTimeoutException("stun timeout: " + server);
+                }
+                socket.setSoTimeout((int) remaining);
+                DatagramPacket packet = new DatagramPacket(buf, buf.length);
+                try {
+                    socket.receive(packet);
+                } catch (SocketTimeoutException e) {
+                    throw new SocketTimeoutException("stun timeout: " + server);
+                }
+                if (packet.getPort() != target.getPort() || !packet.getAddress().equals(target.getAddress())) {
+                    continue; // not our server
+                }
+                InetSocketAddress mapped = parse(buf, packet.getLength(), txid);
+                if (mapped != null) {
+                    return mapped;
+                }
             }
-            socket.setSoTimeout((int) remaining);
-            DatagramPacket packet = new DatagramPacket(buf, buf.length);
-            try {
-                socket.receive(packet);
-            } catch (SocketTimeoutException e) {
-                throw new SocketTimeoutException("stun timeout: " + server);
-            }
-            if (packet.getPort() != target.getPort() || !packet.getAddress().equals(target.getAddress())) {
-                continue; // not our server
-            }
-            InetSocketAddress mapped = parse(buf, packet.getLength(), txid);
-            if (mapped != null) {
-                return mapped;
-            }
+        } finally {
+            // Clear the timeout again: the same socket carries the tunnel
+            // afterwards, so a leftover deadline would break the read loop.
+            socket.setSoTimeout(0);
         }
     }
 

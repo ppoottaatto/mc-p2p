@@ -30,8 +30,12 @@ var Servers = []string{
 }
 
 // Discover sends a binding request from conn and returns the reflexive
-// address. The socket must not be read by anybody else while this runs.
+// address. The socket must not be read by anybody else while this runs; the
+// read deadline it sets is cleared again before returning so that the caller
+// can keep using the socket for the tunnel itself.
 func Discover(conn *net.UDPConn, server string, timeout time.Duration) (*net.UDPAddr, error) {
+	defer conn.SetReadDeadline(time.Time{})
+
 	raddr, err := net.ResolveUDPAddr("udp", server)
 	if err != nil {
 		return nil, err
