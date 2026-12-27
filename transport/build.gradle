@@ -4,6 +4,8 @@ plugins {
 	id 'java-library'
 }
 
+version = '1.0.0'
+
 java {
 	sourceCompatibility = JavaVersion.VERSION_25
 	targetCompatibility = JavaVersion.VERSION_25

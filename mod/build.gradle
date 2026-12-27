@@ -41,6 +41,10 @@ java {
 	targetCompatibility = JavaVersion.VERSION_25
 }
 
+base {
+	archivesName = 'mc-p2p'
+}
+
 jar {
 	from {
 		project(':transport').sourceSets.main.output

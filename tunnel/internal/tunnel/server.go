@@ -86,9 +86,6 @@ func NewServer(cfg Config, logger *log.Logger) *Server {
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = 90 * time.Second
 	}
-	if len(cfg.STUN) == 0 {
-		cfg.STUN = nil
-	}
 	return &Server{
 		cfg:      cfg,
 		log:      logger,
