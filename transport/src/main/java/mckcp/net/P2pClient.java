@@ -103,10 +103,10 @@ public final class P2pClient implements Closeable {
         }
         client.peer = server;
 
-        if (!client.punch(deadline)) {
-            client.close();
-            throw new IOException("punch did not complete");
-        }
+        // Punching is best effort: a lost PUNCH_ACK does not prove the path is
+        // dead (the tunnel punches on its own timer), so the handshake decides.
+        // A failure there is reported by open() as a handshake timeout.
+        client.punch(deadline);
         return client;
     }
 

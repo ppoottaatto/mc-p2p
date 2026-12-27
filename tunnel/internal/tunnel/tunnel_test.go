@@ -147,7 +147,7 @@ func TestMultipleChannels(t *testing.T) {
 	srv := startTunnel(t, target, "multi")
 	defer srv.Close()
 
-	client, err := NewClient(ClientConfig{Server: srv.LocalAddr().String(), PSK: "multi"}, quietLogger())
+	client, err := NewClient(ClientConfig{Server: srv.LocalAddr().String(), PSK: "multi", Punch: true}, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
