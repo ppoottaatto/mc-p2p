@@ -201,26 +201,51 @@ func (s *Server) discover() {
 }
 
 func (s *Server) startRendezvous() {
-	if s.cfg.Rendezvous == "" || s.cfg.Rendezvous == "off" {
-		return
+	specs := splitSpecs(s.cfg.Rendezvous)
+	for _, spec := range specs {
+		transport, err := rendezvous.Open(spec, s.cfg.PSK)
+		if err != nil {
+			s.logf("rendezvous %q: %v", spec, err)
+			continue
+		}
+		if transport == nil {
+			continue
+		}
+		s.log.Printf("rendezvous: %s", transport.Name())
+		transport.Start()
+		go s.serveRendezvous(transport)
 	}
-	rv := rendezvous.New(s.cfg.Rendezvous, s.cfg.PSK)
-	go rv.Start()
-	go func() {
-		// Answer every connect attempt: publish our endpoint once per request.
-		for msg := range rv.Messages() {
-			if msg.Role == "srv" {
-				continue
-			}
-			s.logf("connect request from %s", redact(msg.Endpoint))
-			s.AddPunchTarget(msg.Endpoint)
-			if ep := s.PublicEndpoint(); ep != "" {
-				if err := rv.Publish("srv", ep); err != nil {
-					s.logf("rendezvous publish failed: %v", err)
-				}
+	if len(specs) == 0 {
+		s.log.Printf("rendezvous disabled: only static peers can connect")
+	}
+}
+
+// serveRendezvous answers connect attempts that arrive on one transport, on
+// that same transport, so a peer that can reach only one of them still works.
+func (s *Server) serveRendezvous(transport rendezvous.Transport) {
+	for msg := range transport.Messages() {
+		if msg.Role == "srv" {
+			continue
+		}
+		s.logf("connect request from %s via %s", redact(msg.Endpoint), transport.Name())
+		s.AddPunchTarget(msg.Endpoint)
+		if ep := s.PublicEndpoint(); ep != "" {
+			if err := transport.Publish("srv", ep); err != nil {
+				s.logf("rendezvous publish failed: %v", err)
 			}
 		}
-	}()
+	}
+}
+
+func splitSpecs(list string) []string {
+	out := make([]string, 0, 4)
+	for _, part := range strings.Split(list, ",") {
+		part = strings.TrimSpace(part)
+		if part != "" && part != "off" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func (s *Server) punchLoop() {

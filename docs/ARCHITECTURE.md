@@ -148,3 +148,7 @@ STUN 只能告诉你「你自己的公网地址」。端口受限锥形 NAT 还�
 所以家里那台机器必须知道玩家的公网 `IP:端口` 才能先打洞。两边的地址信息必须经过一次交换，
 这就是 rendezvous 唯一的作用——它只传几百字节的密文，不参与数据面。
 详见 `docs/NAT-TRAVERSAL.md`。
+
+这一层是**可插拔**的（`tunnel/internal/rendezvous`、`transport/.../net/Rendezvous.java`）：
+默认并行使用两个公共 MQTT broker 和 ntfy.sh，任一可达即可；也可以自建 mosquitto/ntfy，
+或者用静态对端模式完全关掉。取舍与实测见 `docs/RENDEZVOUS.md`。

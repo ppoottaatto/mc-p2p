@@ -35,7 +35,7 @@
 | `tunnel/` | 服务器侧转发器（Go，零第三方依赖，含自己的 KCP 实现） |
 | `transport/` | 客户端传输层（纯 Java 25，无 Minecraft 依赖，可单独测试） |
 | `mod/` | Fabric 26.3 客户端模组（Mixin 接入原版连接流程） |
-| `docs/` | 架构、NAT 打洞原理、协议细节 |
+| `docs/` | 架构、NAT 打洞原理、rendezvous 可替换性、协议细节 |
 | `.github/workflows/ci.yml` | 全部编译/测试在 GitHub Actions 完成 |
 
 ## 快速开始
@@ -185,8 +185,10 @@ KCP 段是标准 24 字节头（无 FEC），所以这个实现可以和任何�
 
 ## 已知限制
 
-- 需要双方都能访问 `https://ntfy.sh`（仅用于交换地址，几百字节）。被墙时可把
-  `mckcp -rendezvous` 和模组里的 `RENDEZVOUS` 指向任意 ntfy 兼容实例。
+- 打洞需要一次地址交换（原理上不可避免，见 `docs/RENDEZVOUS.md`）。地址交换走**可插拔的多传输
+  层**：默认并行尝试 `mqtt://broker.emqx.io:1883`、`mqtt://test.mosquitto.org:1883`、
+  `https://ntfy.sh`，任意一个通就行；也可以换成自建 mosquitto/ntfy，或用 `-peer` 完全关掉。
+  它只传几条几百字节的密文，游戏数据一个字节都不经过。
 - 对称型 NAT（symmetric NAT）打洞会失败，此时按需求**不尝试中转**，直接显示 `P2P打洞失败`。
 - 服务端 `mckcp` 需要先启动（或重启后客户端重连），因为打洞是一次性的。
 - 隧道不改变 Minecraft 的 `online-mode` 等任何服务端配置。

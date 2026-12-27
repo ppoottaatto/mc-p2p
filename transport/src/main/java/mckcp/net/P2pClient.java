@@ -48,7 +48,7 @@ public final class P2pClient implements Closeable {
     private final AtomicBoolean punchAcked = new AtomicBoolean();
     private Thread receiver;
     private Thread ticker;
-    private Rendezvous rendezvous;
+    private RendezvousManager rendezvous;
 
     private P2pClient(String psk, DatagramSocket socket) {
         this.psk = psk;
@@ -69,7 +69,7 @@ public final class P2pClient implements Closeable {
      * Full bring up: STUN, rendezvous, punch. Throws when the peer cannot be
      * reached, which the caller surfaces as the connection error.
      */
-    public static P2pClient establish(String psk, String rendezvousBase, long timeoutMs) throws IOException {
+    public static P2pClient establish(String psk, String[] rendezvousSpecs, long timeoutMs) throws IOException {
         DatagramSocket socket = new DatagramSocket();
         socket.setSoTimeout(0);
         P2pClient client = new P2pClient(psk, socket);
@@ -78,19 +78,15 @@ public final class P2pClient implements Closeable {
         client.startLoops();
 
         long deadline = System.currentTimeMillis() + timeoutMs;
-        client.rendezvous = new Rendezvous(rendezvousBase, psk);
+        client.rendezvous = new RendezvousManager(rendezvousSpecs, psk);
         client.rendezvous.start();
 
         InetSocketAddress server = null;
         long lastPublish = 0;
         while (System.currentTimeMillis() < deadline && server == null) {
-            if (System.currentTimeMillis() - lastPublish > 1000) {
-                try {
-                    client.rendezvous.publish("cli", endpointOf(client.publicEndpoint));
-                    lastPublish = System.currentTimeMillis();
-                } catch (IOException ignored) {
-                    // a retry follows on the next iteration
-                }
+            if (System.currentTimeMillis() - lastPublish > 4000) {
+                client.rendezvous.publish("cli", endpointOf(client.publicEndpoint));
+                lastPublish = System.currentTimeMillis();
             }
             Rendezvous.Message message = client.rendezvous.poll(250);
             if (message == null) {

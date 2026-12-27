@@ -20,7 +20,7 @@ func main() {
 		target     = flag.String("target", "127.0.0.1:26000", "TCP address of the Minecraft server")
 		psk        = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret (or MCKCP_PSK)")
 		stunList   = flag.String("stun", "stun.miwifi.com:3478,stun.chat.bilibili.com:3478,stun.cloudflare.com:3478", "comma separated STUN servers")
-		rendezvous = flag.String("rendezvous", "https://ntfy.sh", "ntfy compatible rendezvous base URL, 'off' to disable")
+		rendezvous = flag.String("rendezvous", "mqtt://broker.emqx.io:1883,mqtt://test.mosquitto.org:1883,https://ntfy.sh", "comma separated rendezvous transports (mqtt://host:1883 or https://ntfy.host), 'off' to disable")
 		peer       = flag.String("peer", "", "static peer endpoint to punch (host:port)")
 		verbose    = flag.Bool("v", false, "verbose logging")
 		idle       = flag.Duration("idle", 90*time.Second, "close sessions idle for this long")

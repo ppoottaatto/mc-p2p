@@ -8,6 +8,7 @@ import java.util.concurrent.Executors;
 
 import mckcp.net.LoopbackBridge;
 import mckcp.net.P2pClient;
+import mckcp.net.Rendezvous;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -31,8 +32,15 @@ public final class P2pEndpoint {
     /** Must match the {@code -psk} value the tunnel is started with. */
     public static final String PSK = "mc-p2p-change-me-please";
 
-    /** Public ntfy compatible service used only to exchange endpoints. */
-    public static final String RENDEZVOUS = "https://ntfy.sh";
+    /**
+     * Transports used only to exchange endpoints, tried in parallel.
+     *
+     * <p>MQTT comes first because public MQTT brokers are reachable from
+     * mainland China more reliably than ntfy.sh; both are just defaults, and
+     * either can be replaced (or self hosted) without touching the game code.
+     * The list lives in {@link Rendezvous#DEFAULT_SPECS}.</p>
+     */
+    public static final String[] RENDEZVOUS = Rendezvous.DEFAULT_SPECS;
 
     /** How long a full bring up (STUN + rendezvous + punch) may take. */
     public static final long CONNECT_TIMEOUT_MS = 10_000;
