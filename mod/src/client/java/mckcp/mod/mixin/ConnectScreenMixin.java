@@ -50,13 +50,13 @@ public class ConnectScreenMixin {
         }
 
         P2pEndpoint.establish().whenComplete((bridge, error) -> minecraft.execute(() -> {
-            if (minecraft.screen() != screen) {
+            if (minecraft.gui.screen() != screen) {
                 return; // cancelled while punching
             }
             if (error != null || bridge == null) {
                 Screen parent = access.mcP2p$parent();
                 P2pEndpoint.LOG.warn("[mc-p2p] hole punching failed: {}", error == null ? "unknown" : error.getMessage());
-                minecraft.setScreen(new DisconnectedScreen(
+                minecraft.gui.setScreen(new DisconnectedScreen(
                         parent,
                         Component.translatable("connect.failed"),
                         Component.literal("P2P\u6253\u6d1e\u5931\u8d25")));

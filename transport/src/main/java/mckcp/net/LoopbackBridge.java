@@ -38,6 +38,11 @@ public final class LoopbackBridge implements Closeable {
         this.acceptor.start();
     }
 
+    /** True while the listener is accepting connections. */
+    public boolean isOpen() {
+        return running && !listener.isClosed();
+    }
+
     /** The loopback port the game should connect to. */
     public int port() {
         return listener.getLocalPort();
