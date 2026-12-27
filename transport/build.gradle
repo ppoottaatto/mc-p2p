@@ -1,0 +1,42 @@
+// The Java transport is plain Java 25 with no dependencies so that it can be
+// unit tested (and used by the CLI tools) without Minecraft on the classpath.
+plugins {
+	id 'java-library'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+	withSourcesJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	testImplementation platform('org.junit:junit-bom:5.11.4')
+	testImplementation 'org.junit.jupiter:junit-jupiter'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+	useJUnitPlatform()
+	testLogging {
+		events 'passed', 'skipped', 'failed'
+	}
+}
+
+// Fat jar used by the CLI tools and the interop job in CI.
+tasks.register('cliJar', Jar) {
+	archiveClassifier = 'cli'
+	from sourceSets.main.output
+	manifest {
+		attributes 'Main-Class': 'mckcp.tools.BridgeMain'
+	}
+}

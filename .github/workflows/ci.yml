@@ -1,0 +1,121 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tunnel:
+    name: tunnel (go)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tunnel/go.mod
+          cache: false
+
+      - name: vet
+        working-directory: tunnel
+        run: go vet ./...
+
+      - name: test
+        working-directory: tunnel
+        run: go test ./... -count=1 -timeout 300s
+
+      - name: build cross platform binaries
+        working-directory: tunnel
+        run: |
+          set -eu
+          mkdir -p ../dist
+          for target in linux/amd64 linux/arm64 windows/amd64 windows/arm64; do
+            goos=${target%/*}
+            goarch=${target#*/}
+            ext=""
+            if [ "$goos" = "windows" ]; then ext=".exe"; fi
+            for cmd in mckcp mkclient mcping mcecho; do
+              GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 \
+                go build -trimpath -ldflags "-s -w" \
+                -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"
+            done
+          done
+          ls -l ../dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tunnel-binaries
+          path: dist/
+
+  mod:
+    name: mod (gradle)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: build and test
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :transport:test :mod:build :transport:cliJar --stacktrace
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mod-jar
+          path: |
+            mod/build/libs/*.jar
+            transport/build/libs/*.jar
+          if-no-files-found: error
+
+  interop:
+    name: java <-> go interop
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tunnel/go.mod
+          cache: false
+
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: build java transport
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :transport:cliJar
+
+      - name: build go tools
+        working-directory: tunnel
+        run: |
+          go build -o /tmp/mcecho ./cmd/mcecho
+          go build -o /tmp/mckcp ./cmd/mckcp
+
+      - name: java client over go tunnel
+        run: |
+          set -eu
+          /tmp/mcecho -listen 127.0.0.1:26001 &
+          /tmp/mckcp -listen :26002 -target 127.0.0.1:26001 -psk ci-test -stun off -rendezvous off &
+          sleep 2
+          JAR=$(ls transport/build/libs/*cli.jar)
+          java -cp "$JAR" mckcp.tools.BridgeMain --server 127.0.0.1:26002 --psk ci-test > /tmp/bridge.log 2>&1 &
+          sleep 3
+          cat /tmp/bridge.log
+          PORT=$(sed -n 's/^BRIDGE \([0-9]*\)$/\1/p' /tmp/bridge.log | head -n1)
+          test -n "$PORT"
+          java -cp "$JAR" mckcp.tools.SelfTest 127.0.0.1 "$PORT" 262144 | tee /tmp/selftest.log
+          grep -q "equal=true" /tmp/selftest.log
+          java -cp "$JAR" mckcp.tools.SelfTest 127.0.0.1 "$PORT" 65536 | tee /tmp/selftest2.log
+          grep -q "equal=true" /tmp/selftest2.log

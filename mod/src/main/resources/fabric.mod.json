@@ -1,0 +1,28 @@
+{
+	"schemaVersion": 1,
+	"id": "mc-p2p",
+	"version": "${version}",
+	"name": "MC P2P Tunnel",
+	"description": "Connects the multiplayer entry 'p2p' through a hole punched UDP/KCP tunnel instead of a TCP connection. Nothing about the game's networking stack is replaced, so packet modifying mods keep working.",
+	"authors": [
+		"mc-p2p"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"mckcp.mod.P2pModClient"
+		]
+	},
+	"mixins": [
+		{
+			"config": "mc-p2p.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25"
+	}
+}

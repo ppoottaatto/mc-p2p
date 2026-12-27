@@ -1,0 +1,540 @@
+package tunnel
+
+import (
+	"crypto/hmac"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/kcp"
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/proto"
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/rendezvous"
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/stun"
+)
+
+// Config configures the server side tunnel that runs next to the Minecraft
+// server.
+type Config struct {
+	// Listen is the UDP address KCP listens on, usually ":26000".
+	Listen string
+	// Target is the TCP address of the Minecraft server, usually
+	// "127.0.0.1:26000".
+	Target string
+	// PSK is the shared secret. Both sides must use the same value.
+	PSK string
+	// STUN servers used to learn the public UDP endpoint.
+	STUN []string
+	// Rendezvous is the ntfy compatible base URL, empty disables it.
+	Rendezvous string
+	// Peer is a static peer endpoint that is punched without rendezvous.
+	Peer string
+	// Verbose enables per connection logging.
+	Verbose bool
+	// IdleTimeout closes sessions that saw no traffic for this long.
+	IdleTimeout time.Duration
+}
+
+// Server accepts KCP channels and bridges each of them to a TCP connection to
+// the local Minecraft server. Every byte is forwarded verbatim: the tunnel has
+// no idea what protocol runs inside, so any mod that changes packets keeps
+// working.
+type Server struct {
+	cfg  Config
+	conn *net.UDPConn
+	log  *log.Logger
+
+	wmu sync.Mutex // serialises UDP writes
+
+	mu       sync.Mutex
+	sessions map[uint32]*session
+
+	tmu     sync.Mutex
+	targets map[string]time.Time
+
+	public atomic.Value // string, the STUN discovered endpoint
+
+	stop  chan struct{}
+	ready chan struct{}
+	once  sync.Once
+}
+
+type session struct {
+	srv  *Server
+	conv uint32
+	addr atomic.Pointer[net.UDPAddr]
+
+	stream *kcp.Stream
+	tcp    net.Conn
+	keys   *proto.Keys
+	nonceC []byte
+	nonceS []byte
+
+	ctrS atomic.Uint64
+	seen atomic.Int64
+
+	created time.Time
+	closed  atomic.Bool
+}
+
+// NewServer prepares a server; call Run to start it.
+func NewServer(cfg Config, logger *log.Logger) *Server {
+	if cfg.IdleTimeout <= 0 {
+		cfg.IdleTimeout = 90 * time.Second
+	}
+	if len(cfg.STUN) == 0 {
+		cfg.STUN = nil
+	}
+	return &Server{
+		cfg:      cfg,
+		log:      logger,
+		sessions: make(map[uint32]*session),
+		targets:  make(map[string]time.Time),
+		stop:     make(chan struct{}),
+		ready:    make(chan struct{}),
+	}
+}
+
+// Ready is closed once the UDP socket is bound.
+func (s *Server) Ready() <-chan struct{} { return s.ready }
+
+// LocalAddr returns the bound UDP address.
+func (s *Server) LocalAddr() *net.UDPAddr {
+	if s.conn == nil {
+		return nil
+	}
+	return s.conn.LocalAddr().(*net.UDPAddr)
+}
+
+// PublicEndpoint returns the endpoint discovered via STUN, if any.
+func (s *Server) PublicEndpoint() string {
+	if v, ok := s.public.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// Run blocks until the server is closed.
+func (s *Server) Run() error {
+	conn, err := net.ListenUDP("udp", mustAddr(s.cfg.Listen))
+	if err != nil {
+		return err
+	}
+	s.conn = conn
+	defer conn.Close()
+	close(s.ready)
+
+	s.discover()
+	s.startRendezvous()
+	if s.cfg.Peer != "" {
+		s.AddPunchTarget(s.cfg.Peer)
+	}
+	go s.punchLoop()
+	go s.tickLoop()
+
+	buf := make([]byte, proto.MaxDatagram)
+	for {
+		n, from, err := conn.ReadFromUDP(buf)
+		if err != nil {
+			select {
+			case <-s.stop:
+				return nil
+			default:
+			}
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			continue
+		}
+		s.handleDatagram(buf[:n], from)
+	}
+}
+
+// Close stops the server.
+func (s *Server) Close() {
+	s.once.Do(func() {
+		close(s.stop)
+		if s.conn != nil {
+			s.conn.Close()
+		}
+		s.mu.Lock()
+		for _, sess := range s.sessions {
+			sess.close()
+		}
+		s.sessions = map[uint32]*session{}
+		s.mu.Unlock()
+	})
+}
+
+// AddPunchTarget keeps punching endpoint for a while, which opens the NAT
+// binding on this side so the peer's packets are allowed in.
+func (s *Server) AddPunchTarget(endpoint string) {
+	addr, err := proto.ParseEndpoint(endpoint)
+	if err != nil {
+		s.logf("ignore invalid peer %q: %v", endpoint, err)
+		return
+	}
+	key := proto.EndpointOf(addr)
+	s.tmu.Lock()
+	s.targets[key] = time.Now().Add(45 * time.Second)
+	s.tmu.Unlock()
+	s.logf("punching %s", redact(key))
+}
+
+func (s *Server) discover() {
+	for _, server := range s.cfg.STUN {
+		if server == "off" {
+			return
+		}
+		addr, err := stun.Discover(s.conn, server, 1500*time.Millisecond)
+		if err != nil {
+			s.logf("stun %s failed: %v", server, err)
+			continue
+		}
+		ep := proto.EndpointOf(addr)
+		s.public.Store(ep)
+		s.log.Printf("public endpoint: %s (via %s)", redact(ep), server)
+		return
+	}
+	s.log.Printf("warning: no STUN server answered; punch targets cannot be advertised")
+}
+
+func (s *Server) startRendezvous() {
+	if s.cfg.Rendezvous == "" || s.cfg.Rendezvous == "off" {
+		return
+	}
+	rv := rendezvous.New(s.cfg.Rendezvous, s.cfg.PSK)
+	go rv.Start()
+	go func() {
+		// Answer every connect attempt: publish our endpoint once per request.
+		for msg := range rv.Messages() {
+			if msg.Role == "srv" {
+				continue
+			}
+			s.logf("connect request from %s", redact(msg.Endpoint))
+			s.AddPunchTarget(msg.Endpoint)
+			if ep := s.PublicEndpoint(); ep != "" {
+				if err := rv.Publish("srv", ep); err != nil {
+					s.logf("rendezvous publish failed: %v", err)
+				}
+			}
+		}
+	}()
+}
+
+func (s *Server) punchLoop() {
+	t := time.NewTicker(250 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+		now := time.Now()
+		var send []*net.UDPAddr
+
+		s.tmu.Lock()
+		for ep, until := range s.targets {
+			if now.After(until) {
+				delete(s.targets, ep)
+				continue
+			}
+			if addr, err := proto.ParseEndpoint(ep); err == nil {
+				send = append(send, addr)
+			}
+		}
+		s.tmu.Unlock()
+
+		for _, addr := range send {
+			if s.hasSessionFrom(addr) {
+				s.tmu.Lock()
+				delete(s.targets, proto.EndpointOf(addr))
+				s.tmu.Unlock()
+				continue
+			}
+			body := proto.Rand(8)
+			buf := proto.AppendHeader(nil, proto.TypePunch, 0, 0)
+			buf = append(buf, body...)
+			s.writeTo(addr, buf)
+		}
+	}
+}
+
+func (s *Server) hasSessionFrom(addr *net.UDPAddr) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sess := range s.sessions {
+		if a := sess.addr.Load(); a != nil && a.Port == addr.Port && a.IP.Equal(addr.IP) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) tickLoop() {
+	t := time.NewTicker(5 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+		s.mu.Lock()
+		sessions := make([]*session, 0, len(s.sessions))
+		for _, sess := range s.sessions {
+			sessions = append(sessions, sess)
+		}
+		s.mu.Unlock()
+		for _, sess := range sessions {
+			sess.stream.Tick()
+			if sess.closed.Load() {
+				s.drop(sess)
+				continue
+			}
+			if time.Since(time.UnixMilli(sess.seen.Load())) > s.cfg.IdleTimeout {
+				s.logf("session %08x idle timeout", sess.conv)
+				sess.close()
+				s.drop(sess)
+			}
+		}
+	}
+}
+
+func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
+	pkt, err := proto.Parse(b)
+	if err != nil {
+		return
+	}
+	switch pkt.Type {
+	case proto.TypePunch:
+		if len(pkt.Body) < 8 {
+			return
+		}
+		reply := proto.AppendHeader(nil, proto.TypePunchAck, 0, 0)
+		reply = append(reply, pkt.Body[:8]...)
+		s.writeTo(from, reply)
+	case proto.TypeHello:
+		s.handleHello(pkt, from)
+	case proto.TypeData:
+		sess := s.get(pkt.Conv)
+		if sess == nil {
+			return
+		}
+		sess.seen.Store(time.Now().UnixMilli())
+		plain, err := sess.keys.Open(pkt.Body, pkt.Counter, true)
+		if err != nil {
+			return
+		}
+		sess.stream.HandlePacket(plain)
+	case proto.TypeBye:
+		if sess := s.get(pkt.Conv); sess != nil {
+			sess.close()
+			s.drop(sess)
+		}
+	}
+}
+
+func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
+	if len(pkt.Body) < 48 {
+		return
+	}
+	nonceC := append([]byte(nil), pkt.Body[:16]...)
+	mac := pkt.Body[16:48]
+	if !hmac.Equal(mac, proto.HelloMAC(s.cfg.PSK, pkt.Conv, nonceC)) {
+		s.logf("reject hello for conv %08x from %s (bad psk)", pkt.Conv, redact(proto.EndpointOf(from)))
+		return
+	}
+
+	if sess := s.get(pkt.Conv); sess != nil {
+		sess.sendAck()
+		return
+	}
+
+	tcp, err := net.DialTimeout("tcp", s.cfg.Target, 3*time.Second)
+	if err != nil {
+		s.logf("cannot reach minecraft server at %s: %v", s.cfg.Target, err)
+		bye := proto.AppendHeader(nil, proto.TypeBye, pkt.Conv, 0)
+		s.writeTo(from, bye)
+		return
+	}
+	if tc, ok := tcp.(*net.TCPConn); ok {
+		tc.SetNoDelay(true)
+	}
+
+	nonceS := proto.Rand(16)
+	sess := &session{
+		srv:     s,
+		conv:    pkt.Conv,
+		tcp:     tcp,
+		keys:    proto.DeriveKeys(s.cfg.PSK, nonceC, nonceS),
+		nonceC:  nonceC,
+		nonceS:  nonceS,
+		created: time.Now(),
+	}
+	sess.addr.Store(from)
+	sess.seen.Store(time.Now().UnixMilli())
+	sess.stream = kcp.NewStream(pkt.Conv, func(b []byte) error { return sess.writeData(b) })
+
+	s.mu.Lock()
+	s.sessions[pkt.Conv] = sess
+	s.mu.Unlock()
+
+	sess.sendAck()
+	s.logf("new channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
+
+	go sess.pumpToTCP()
+	go sess.pumpFromTCP()
+
+	s.tmu.Lock()
+	delete(s.targets, proto.EndpointOf(from))
+	s.tmu.Unlock()
+}
+
+// DebugSessions renders session state, for tests only.
+func (s *Server) DebugSessions() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		out = append(out, fmt.Sprintf("%08x %s", sess.conv, sess.stream.Debug()))
+	}
+	return out
+}
+
+func (s *Server) get(conv uint32) *session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[conv]
+}
+
+func (s *Server) drop(sess *session) {
+	s.mu.Lock()
+	if cur, ok := s.sessions[sess.conv]; ok && cur == sess {
+		delete(s.sessions, sess.conv)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Server) writeTo(addr *net.UDPAddr, b []byte) {
+	s.wmu.Lock()
+	s.conn.WriteToUDP(b, addr)
+	s.wmu.Unlock()
+}
+
+func (s *Server) logf(format string, args ...any) {
+	if s.cfg.Verbose {
+		s.log.Printf(format, args...)
+	}
+}
+
+func (sess *session) writeData(segment []byte) error {
+	ctr := sess.ctrS.Add(1) - 1
+	sealed := sess.keys.Seal(segment, ctr, false)
+	buf := make([]byte, 0, proto.HeaderLen+len(sealed))
+	buf = proto.AppendHeader(buf, proto.TypeData, sess.conv, ctr)
+	buf = append(buf, sealed...)
+	addr := sess.addr.Load()
+	if addr == nil {
+		return errors.New("no address")
+	}
+	sess.srv.writeTo(addr, buf)
+	return nil
+}
+
+func (sess *session) sendAck() {
+	mac := proto.AckMAC(sess.srv.cfg.PSK, sess.conv, sess.nonceC, sess.nonceS)
+	buf := proto.AppendHeader(nil, proto.TypeHelloAck, sess.conv, 0)
+	buf = append(buf, sess.nonceS...)
+	buf = append(buf, mac...)
+	addr := sess.addr.Load()
+	if addr == nil {
+		return
+	}
+	sess.srv.writeTo(addr, buf)
+}
+
+func (sess *session) pumpToTCP() {
+	defer sess.finish()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := sess.stream.Read(buf)
+		if n > 0 {
+			if _, werr := sess.tcp.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (sess *session) pumpFromTCP() {
+	defer sess.finish()
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := sess.tcp.Read(buf)
+		if n > 0 {
+			if _, werr := sess.stream.Write(buf[:n]); werr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (sess *session) finish() {
+	if sess.closed.Swap(true) {
+		return
+	}
+	sess.tcp.Close()
+	sess.stream.Close()
+	bye := proto.AppendHeader(nil, proto.TypeBye, sess.conv, 0)
+	if addr := sess.addr.Load(); addr != nil {
+		sess.srv.writeTo(addr, bye)
+	}
+	sess.srv.logf("channel %08x closed", sess.conv)
+	sess.srv.drop(sess)
+}
+
+func (sess *session) close() {
+	if sess.closed.Swap(true) {
+		return
+	}
+	sess.tcp.Close()
+	sess.stream.Close()
+}
+
+func mustAddr(s string) *net.UDPAddr {
+	a, err := net.ResolveUDPAddr("udp", s)
+	if err != nil {
+		panic(err)
+	}
+	return a
+}
+
+// redact masks the host part of an endpoint so that logs never contain a
+// public IP address.
+func redact(endpoint string) string {
+	i := strings.LastIndex(endpoint, ":")
+	if i < 0 {
+		return "?"
+	}
+	host, port := endpoint[:i], endpoint[i+1:]
+	host = strings.Trim(host, "[]")
+	if ip := net.ParseIP(host); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			return fmt.Sprintf("%d.%d.%d.x:%s", ip4[0], ip4[1], ip4[2], port)
+		}
+		return fmt.Sprintf("%s**:%s", host[:min(6, len(host))], port)
+	}
+	return fmt.Sprintf("host-%d:%s", len(host)%97, port)
+}
