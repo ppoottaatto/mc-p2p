@@ -7,7 +7,9 @@ public class P2pModClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
-        P2pEndpoint.LOG.info("[mc-p2p] client initialised, server entry '{}' uses the p2p tunnel",
-                P2pEndpoint.ADDRESS);
+        // Note: only the pseudo host is logged, never the entry address, since
+        // that one carries the shared secret.
+        P2pEndpoint.LOG.info("[mc-p2p] client initialised, server entries using '{}' go through the p2p tunnel",
+                P2pEndpoint.HOST);
     }
 }

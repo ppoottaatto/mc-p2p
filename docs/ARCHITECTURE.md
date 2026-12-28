@@ -61,9 +61,9 @@ Minecraft 客户端
 
 | Mixin | 目标 | 作用 |
 | --- | --- | --- |
-| `MinecraftTickMixin` | `Minecraft#tick` HEAD | 第一帧时写一次 `servers.dat`，补上「默认 / p2p」卡片 |
-| `ServerAddressMixin` | `ServerAddress#parseString` HEAD | 隧道已就绪时把 `p2p` 解析成 `127.0.0.1:<端口>`，让**服务器列表的 ping** 也走隧道 |
-| `ConnectScreenMixin` | `ConnectScreen#startConnecting` 里的 `connect(...)` 调用 | 真正的连接入口：`p2p` 时先打洞，再把地址换成回环地址调用原版 `connect` |
+| `MinecraftTickMixin` | `Minecraft#tick` HEAD | 第一帧时写一次 `servers.dat`，补上默认卡片（原版默认名 + `p2p:<密码>`） |
+| `ServerAddressMixin` | `ServerAddress#parseString` / `#isValidAddress` HEAD | 把 `p2p:<密码>` 解析成回环地址（隧道未就绪时指向一个必然关闭的端口），并让编辑界面认为它是合法地址 |
+| `ConnectScreenMixin` | `ConnectScreen#startConnecting` 里的 `connect(...)` 调用 | 真正的连接入口：p2p 地址时先打洞，再把地址换成回环地址调用原版 `connect` |
 
 `ConnectScreenMixin` 用的是 `@Redirect` 而不是 `@Inject(cancellable)`：
 `startConnecting` 里在 `connect` 之前已经完成了「建屏幕、`setScreen`、`prepareForMultiplayer`、
@@ -72,6 +72,9 @@ Minecraft 客户端
 
 失败路径：`P2pEndpoint.establish()` 抛异常 → 在**原版显示连接失败的那个屏幕**
 （`DisconnectedScreen`，标题用原版 `connect.failed`）里显示 `P2P打洞失败`。
+
+地址里的密码（`p2p:<密码>`）是连接时读取的，所以改密码不需要重新编译；
+`bridge` 按密码缓存，密码一变就会重建整条路径。
 
 ## 传输层（`transport/`，纯 Java 25）
 

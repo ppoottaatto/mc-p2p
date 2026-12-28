@@ -14,7 +14,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 import mckcp.mod.P2pEndpoint;
-import mckcp.net.LoopbackBridge;
 
 /**
  * Replaces the actual socket connect of the vanilla connecting screen.
@@ -29,6 +28,8 @@ import mckcp.net.LoopbackBridge;
 @Mixin(ConnectScreen.class)
 public class ConnectScreenMixin {
 
+    private static final String FAILURE_TEXT = "P2P\u6253\u6d1e\u5931\u8d25";
+
     @Redirect(
             method = "startConnecting",
             at = @At(
@@ -40,8 +41,10 @@ public class ConnectScreenMixin {
                             + "Lnet/minecraft/client/multiplayer/TransferState;)V"))
     private static void mcP2p$connect(ConnectScreen screen, Minecraft minecraft, ServerAddress address,
                                       ServerData serverData, TransferState transferState) {
-        boolean p2p = P2pEndpoint.isP2p(address.getHost())
-                || (serverData != null && P2pEndpoint.isP2p(serverData.ip));
+        // The entry's address carries the secret, so prefer it over the
+        // (already rewritten) resolved address.
+        String raw = serverData != null ? serverData.ip : address.getHost();
+        boolean p2p = P2pEndpoint.isP2pAddress(raw) || P2pEndpoint.isP2pHost(address.getHost());
 
         ConnectScreenAccess access = (ConnectScreenAccess) screen;
         if (!p2p) {
@@ -49,22 +52,23 @@ public class ConnectScreenMixin {
             return;
         }
 
-        P2pEndpoint.establish().whenComplete((bridge, error) -> minecraft.execute(() -> {
+        String psk = P2pEndpoint.pskFrom(raw);
+        P2pEndpoint.establish(psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
             if (minecraft.gui.screen() != screen) {
                 return; // cancelled while punching
             }
             if (error != null || bridge == null) {
                 Screen parent = access.mcP2p$parent();
-                P2pEndpoint.LOG.warn("[mc-p2p] hole punching failed: {}", error == null ? "unknown" : error.getMessage());
+                P2pEndpoint.LOG.warn("[mc-p2p] hole punching failed: {}",
+                        error == null ? "unknown" : error.getMessage());
                 minecraft.gui.setScreen(new DisconnectedScreen(
                         parent,
                         Component.translatable("connect.failed"),
-                        Component.literal("P2P\u6253\u6d1e\u5931\u8d25")));
+                        Component.literal(FAILURE_TEXT)));
                 return;
             }
-            LoopbackBridge ready = bridge;
             access.mcP2p$invokeConnect(minecraft,
-                    new ServerAddress("127.0.0.1", ready.port()), serverData, transferState);
+                    new ServerAddress("127.0.0.1", bridge.port()), serverData, transferState);
         }));
     }
 }

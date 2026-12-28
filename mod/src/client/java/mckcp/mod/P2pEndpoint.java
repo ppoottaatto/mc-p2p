@@ -15,22 +15,29 @@ import org.slf4j.LoggerFactory;
 /**
  * Owns the single P2P connection to the home server.
  *
- * <p>There is deliberately no configuration: the shared secret and the
- * rendezvous service are constants, and the server address is always the
- * literal {@code p2p}. The home address is never stored in the mod, never
- * printed and never shown in the UI - it is only exchanged in encrypted form
- * through the rendezvous and then used as a UDP destination.</p>
+ * <p>The server entry address doubles as the configuration: it is
+ * {@code p2p:<shared secret>}, so the password can be changed by editing the
+ * entry in game instead of rebuilding the mod. The compile time constant below
+ * is only used when the entry is created and when a bare {@code p2p} address is
+ * entered.</p>
+ *
+ * <p>The home address is never stored in the mod, never printed and never shown
+ * in the UI: it is only exchanged in encrypted form through the rendezvous and
+ * then used as a UDP destination.</p>
  */
 public final class P2pEndpoint {
 
     /** Logger; note that addresses are never logged. */
     public static final Logger LOG = LoggerFactory.getLogger("mc-p2p");
 
-    /** The pseudo address of the server entry. */
-    public static final String ADDRESS = "p2p";
+    /** Host part of the pseudo address. */
+    public static final String HOST = "p2p";
 
-    /** Must match the {@code -psk} value the tunnel is started with. */
+    /** Compile time default shared secret; must match the tunnel's -psk. */
     public static final String PSK = "mc-p2p-change-me-please";
+
+    /** The address written into a freshly created server entry. */
+    public static final String ADDRESS = HOST + ":" + PSK;
 
     /**
      * Transports used only to exchange endpoints, tried in parallel.
@@ -48,6 +55,13 @@ public final class P2pEndpoint {
     /** How long one channel handshake may take once the path is punched. */
     public static final long CHANNEL_TIMEOUT_MS = 10_000;
 
+    /**
+     * Port reported for a p2p address while no tunnel is up. Nothing listens
+     * there, so a server list ping fails fast and the entry shows as offline,
+     * which is what vanilla does for an unreachable server.
+     */
+    private static final int UNREACHABLE_PORT = 1;
+
     private static final Object LOCK = new Object();
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "mc-p2p-connect");
@@ -56,36 +70,76 @@ public final class P2pEndpoint {
     });
 
     private static LoopbackBridge bridge;
+    private static String bridgePsk;
 
     private P2pEndpoint() {
     }
 
-    /** True when the given host is the pseudo address. */
-    public static boolean isP2p(String host) {
-        return host != null && ADDRESS.equalsIgnoreCase(host.trim());
+    /** True for "p2p", "p2p:secret" and any other spelling of the pseudo host. */
+    public static boolean isP2pAddress(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String value = raw.trim();
+        if (value.equalsIgnoreCase(HOST)) {
+            return true;
+        }
+        return value.length() > HOST.length() + 1
+                && value.regionMatches(true, 0, HOST + ":", 0, HOST.length() + 1);
     }
 
-    /** The bridge, if one is already up; used by the server list pinger. */
-    public static LoopbackBridge ready() {
+    /** True when a resolved address points at the pseudo host. */
+    public static boolean isP2pHost(String host) {
+        return host != null && HOST.equalsIgnoreCase(host.trim());
+    }
+
+    /** Extracts the shared secret from an address, falling back to the constant. */
+    public static String pskFrom(String raw) {
+        if (raw != null) {
+            int colon = raw.indexOf(':');
+            if (colon >= 0 && colon + 1 < raw.length()) {
+                String value = raw.substring(colon + 1).trim();
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return PSK;
+    }
+
+    /** The bridge, if one is up for this secret; used by the server list pinger. */
+    public static LoopbackBridge readyFor(String psk) {
         synchronized (LOCK) {
-            return bridge != null && bridge.isOpen() ? bridge : null;
+            if (bridge != null && bridge.isOpen() && psk.equals(bridgePsk)) {
+                return bridge;
+            }
+            return null;
         }
     }
 
-    /** Brings the tunnel up, reusing an existing bridge when possible. */
-    public static CompletableFuture<LoopbackBridge> establish() {
+    /** Port the pinger should use, or one that is guaranteed to be closed. */
+    public static int portFor(String psk) {
+        LoopbackBridge ready = readyFor(psk);
+        return ready != null ? ready.port() : UNREACHABLE_PORT;
+    }
+
+    /** Brings the tunnel up for psk, reusing an existing bridge when possible. */
+    public static CompletableFuture<LoopbackBridge> establish(String psk) {
+        String secret = psk == null || psk.isBlank() ? PSK : psk;
         return CompletableFuture.supplyAsync(() -> {
             synchronized (LOCK) {
-                if (bridge != null && bridge.isOpen()) {
+                if (bridge != null && bridge.isOpen() && secret.equals(bridgePsk)) {
                     return bridge;
                 }
                 if (bridge != null) {
                     bridge.close();
                     bridge = null;
+                    bridgePsk = null;
                 }
                 try {
-                    P2pClient client = P2pClient.establish(PSK, RENDEZVOUS, CONNECT_TIMEOUT_MS);
+                    P2pClient client = P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
                     bridge = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS);
+                    bridgePsk = secret;
                     return bridge;
                 } catch (IOException e) {
                     throw new CompletionException(e);
@@ -100,6 +154,7 @@ public final class P2pEndpoint {
             if (bridge != null) {
                 bridge.close();
                 bridge = null;
+                bridgePsk = null;
             }
         }
         EXECUTOR.shutdownNow();
