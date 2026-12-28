@@ -34,7 +34,7 @@ Minecraft 客户端
                                         ▼
                                    TCP 127.0.0.1:26000
                                         ▼
-                                   Leaf / Vanilla 服务器
+                                   Minecraft 服务端
 ```
 
 两侧的 `Kcp` 是同一套逻辑的两份实现（`tunnel/internal/kcp/kcp.go` 与
@@ -52,7 +52,7 @@ Minecraft 客户端
 回环桥接的方案里，Minecraft 看到的是一条**完全普通的本地 TCP 连接**：
 
 - 原版 `Connection`、`CompressionEncoder`、`CipherEncoder`、`CustomPayload` 全部照旧；
-- 握手阶段的 `ServerAddress` 只用于显示/日志，实际连接地址被换成本机；
+- 握手阶段的 `ServerAddress` 只用于显示/日志，实际连接地址被换成本机回环端口；
 - 任何模组只要不假设「对端地址是公网 IP」，就一定工作。
 
 代价是多一次本机 TCP 拷贝（内存拷贝，微秒级），换来的是最大兼容性。
@@ -81,7 +81,10 @@ Minecraft 客户端
 | `mckcp.kcp.KcpStream` | 把 KCP 消息拼成字节流；写侧背压，读侧阻塞 |
 | `mckcp.proto.Proto` | 16 字节外层头、HMAC 握手、AES-GCM 加解密 |
 | `mckcp.net.Stun` | RFC 5389 Binding Request / XOR-MAPPED-ADDRESS |
-| `mckcp.net.Rendezvous` | ntfy 主题的发布/订阅（密文载荷） |
+| `mckcp.net.Rendezvous` | 地址交换的接口、topic/密钥派生、密文载荷编解码 |
+| `mckcp.net.MqttRendezvous` | MQTT 3.1.1 传输（retained 消息） |
+| `mckcp.net.NtfyRendezvous` | ntfy 传输（HTTP 发布/订阅） |
+| `mckcp.net.RendezvousManager` | 并行跑多个传输，汇总到一个队列 |
 | `mckcp.net.P2pClient` | 打洞、握手、通道管理、收包循环、5 ms 定时器 |
 | `mckcp.net.LoopbackBridge` | 回环 TCP 监听 ↔ KCP 通道 |
 
@@ -93,16 +96,17 @@ Minecraft 客户端
 | --- | --- |
 | `internal/kcp` | KCP 实现 + 字节流适配（`Stream`） |
 | `internal/proto` | 外层头、HMAC、AES-GCM、地址解析 |
-| `internal/stun` | STUN 客户端（同一 socket 上先探测再进收包循环） |
-| `internal/rendezvous` | ntfy 发布/订阅，topic 由 PSK 派生 |
-| `internal/tunnel` | `Server`（UDP 收包、会话表、打洞、TCP 桥接）、`Client`（互通测试用） |
+| `internal/stun` | STUN 客户端（`Discover` 阻塞式；`Request.Send/Match` 供收包循环内探测） |
+| `internal/rendezvous` | 地址交换的传输层（MQTT / ntfy） |
+| `internal/tunnel` | `Server`（UDP 收包、会话表、打洞、公网端点刷新、TCP 桥接）、`Client`（互通测试用） |
 
 线程模型：
 
-- 1 个 UDP 收包协程（只做解析 + `kcp.Input`，不做阻塞写）；
+- 1 个 UDP 收包协程（只做解析 + `kcp.Input` + 匹配 STUN 响应，不做阻塞写）；
 - 1 个 5 ms 定时协程（所有会话的 `Update` / 超时清理）；
 - 每个通道 2 个拷贝协程（TCP→KCP、KCP→TCP）；
-- 1 个 250 ms 打洞协程。
+- 1 个 250 ms 打洞协程；
+- 1 个 45 s 公网端点刷新协程（可 `-refresh` 调整）。
 
 唯一共享的写入口是 `Server.writeTo`（一把互斥锁包住 `WriteToUDP`），避免多协程写同一 socket 时
 出现乱序。
@@ -118,7 +122,7 @@ kcp.SetMinRTO(25)         // 参考实现是 30ms，这里压到 25ms
 
 - **关闭拥塞控制**：这条链路只有一个对端、一条业务流，cwnd 只会拖慢恢复速度。
 - **每次 Write 立即 flush**：不依赖 `interval` 定时器，所以正常路径上没有「最多 5 ms」的排队延迟。
-- **无 FEC**：FEC 用带宽换延迟，在丢包率低的家庭宽带上不划算；KCP 的 ARQ 已经够用。
+- **无 FEC**：FEC 用带宽换延迟，在丢包率低的宽带上不划算；KCP 的 ARQ 已经够用。
 - **每条 TCP 连接一个 conv**：不同连接之间不会互相队头阻塞（相比之下，单条 KCP 上多路复用会把
   所有连接的丢包耦合在一起）。
 
@@ -144,8 +148,8 @@ kcp.SetMinRTO(25)         // 参考实现是 30ms，这里压到 25ms
 
 ## 为什么需要 rendezvous（而不是纯 STUN）
 
-STUN 只能告诉你「你自己的公网地址」。端口受限锥形 NAT 还要求**你先发过包给对端**，
-所以家里那台机器必须知道玩家的公网 `IP:端口` 才能先打洞。两边的地址信息必须经过一次交换，
+STUN 只能返回「本机在公网上呈现的地址」。端口受限锥形 NAT 还要求**本机先发过包给对端**，
+所以服务端所在机器必须知道客户端的公网 `IP:端口` 才能先打洞。两边的地址信息必须经过一次交换，
 这就是 rendezvous 唯一的作用——它只传几百字节的密文，不参与数据面。
 详见 `docs/NAT-TRAVERSAL.md`。
 
