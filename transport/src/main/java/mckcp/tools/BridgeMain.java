@@ -2,9 +2,9 @@ package mckcp.tools;
 
 import java.net.InetSocketAddress;
 
+import mckcp.net.Addresses;
 import mckcp.net.LoopbackBridge;
 import mckcp.net.P2pClient;
-import mckcp.net.Rendezvous;
 
 /**
  * Reference CLI for the Java transport. It mirrors {@code mkclient}: expose a
@@ -12,7 +12,10 @@ import mckcp.net.Rendezvous;
  *
  * <pre>
  *   # direct, no rendezvous (LAN, tests, known endpoint)
- *   BridgeMain --server 127.0.0.1:26000 --psk secret
+ *   BridgeMain --server 127.0.0.1:25565 --psk secret
+ *
+ *   # exactly what the mod does for a udp: address
+ *   BridgeMain --address "udp:[2408::1]:25565#secret"
  *
  *   # the full path the mod uses: STUN + rendezvous + punch
  *   BridgeMain --spec "mqtt://broker.emqx.io:1883" --psk secret
@@ -21,8 +24,9 @@ import mckcp.net.Rendezvous;
 public final class BridgeMain {
 
     public static void main(String[] args) throws Exception {
-        String server = "127.0.0.1:26000";
+        String server = "127.0.0.1:25565";
         String spec = null;
+        String address = null;
         String psk = "mc-p2p-change-me-please";
         long timeout = 10000;
 
@@ -30,6 +34,7 @@ public final class BridgeMain {
             switch (args[i]) {
                 case "--server" -> server = args[++i];
                 case "--spec" -> spec = args[++i];
+                case "--address" -> address = args[++i];
                 case "--psk" -> psk = args[++i];
                 case "--timeout" -> timeout = Long.parseLong(args[++i]);
                 default -> {
@@ -40,14 +45,23 @@ public final class BridgeMain {
         }
 
         P2pClient client;
-        if (spec == null) {
+        if (address != null) {
+            InetSocketAddress target = Addresses.udpTarget(address);
+            if (target == null) {
+                System.err.println("invalid address: " + address);
+                System.exit(2);
+                return;
+            }
+            client = P2pClient.direct(Addresses.udpPsk(address, psk), target);
+            System.out.println("PEER " + Addresses.format(target));
+        } else if (spec != null) {
+            client = P2pClient.establish(psk, spec.split(","), timeout);
+            System.out.println("PEER " + client.publicEndpoint() + " -> " + client.peer());
+        } else {
             int colon = server.lastIndexOf(':');
             InetSocketAddress peer = new InetSocketAddress(
                     server.substring(0, colon), Integer.parseInt(server.substring(colon + 1)));
             client = P2pClient.direct(psk, peer);
-        } else {
-            client = P2pClient.establish(psk, spec.split(","), timeout);
-            System.out.println("PEER " + client.publicEndpoint() + " -> " + client.peer());
         }
 
         LoopbackBridge bridge = new LoopbackBridge(client, timeout);
@@ -58,10 +72,5 @@ public final class BridgeMain {
     }
 
     private BridgeMain() {
-    }
-
-    static {
-        // referenced so the default transport list is initialised in this tool too
-        Rendezvous.DEFAULT_SPECS.clone();
     }
 }

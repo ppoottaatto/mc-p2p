@@ -71,7 +71,8 @@ Minecraft 客户端
 原版行为保留得最多。取消按钮、`shouldCloseOnEsc`、连接中的提示文字都没有被改动。
 
 失败路径：`P2pEndpoint.establish()` 抛异常 → 在**原版显示连接失败的那个屏幕**
-（`DisconnectedScreen`，标题用原版 `connect.failed`）里显示 `P2P打洞失败`。
+（`DisconnectedScreen`，标题用原版 `connect.failed`）里显示 `P2P打洞失败`；
+`udp:` 地址失败则显示 `UDP 直连失败`。
 
 地址里的密码（`p2p:<密码>`）是连接时读取的，所以改密码不需要重新编译；
 `bridge` 按密码缓存，密码一变就会重建整条路径。
@@ -84,6 +85,7 @@ Minecraft 客户端
 | `mckcp.kcp.KcpStream` | 把 KCP 消息拼成字节流；写侧背压，读侧阻塞 |
 | `mckcp.proto.Proto` | 16 字节外层头、HMAC 握手、AES-GCM 加解密 |
 | `mckcp.net.Stun` | RFC 5389 Binding Request / XOR-MAPPED-ADDRESS |
+| `mckcp.net.Addresses` | 两种虚拟地址的解析：`p2p[:密码]` 与 `udp:主机:端口[#密码]` |
 | `mckcp.net.Rendezvous` | 地址交换的接口、topic/密钥派生、密文载荷编解码 |
 | `mckcp.net.MqttRendezvous` | MQTT 3.1.1 传输（retained 消息） |
 | `mckcp.net.NtfyRendezvous` | ntfy 传输（HTTP 发布/订阅） |

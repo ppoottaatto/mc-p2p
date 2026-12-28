@@ -75,6 +75,9 @@ public final class P2pClient implements Closeable {
         client.peerSettled = true;
         client.candidates.add(peer);
         client.startLoops();
+        // Punching still helps here: the tunnel answers PUNCH from anybody, and
+        // that reply is what opens its NAT for us.
+        client.startPuncher(System.currentTimeMillis() + 5000);
         return client;
     }
 
@@ -411,45 +414,11 @@ public final class P2pClient implements Closeable {
     }
 
     static String endpointOf(InetSocketAddress address) {
-        if (address == null) {
-            return "0.0.0.0:0";
-        }
-        InetAddress ip = address.getAddress();
-        String host = ip == null ? address.getHostString() : ip.getHostAddress();
-        if (host.indexOf(':') >= 0) {
-            host = "[" + host + "]";
-        }
-        return host + ":" + address.getPort();
+        return Addresses.format(address);
     }
 
     static InetSocketAddress parseEndpoint(String text) {
-        if (text == null) {
-            return null;
-        }
-        String value = text.trim();
-        if (value.isEmpty()) {
-            return null;
-        }
-        try {
-            if (value.startsWith("[")) {
-                int close = value.indexOf(']');
-                if (close < 0 || close + 1 >= value.length() || value.charAt(close + 1) != ':') {
-                    return null;
-                }
-                String host = value.substring(1, close);
-                int port = Integer.parseInt(value.substring(close + 2));
-                return new InetSocketAddress(InetAddress.getByName(host), port);
-            }
-            int colon = value.lastIndexOf(':');
-            if (colon <= 0) {
-                return null;
-            }
-            String host = value.substring(0, colon);
-            int port = Integer.parseInt(value.substring(colon + 1));
-            return new InetSocketAddress(InetAddress.getByName(host), port);
-        } catch (Exception e) {
-            return null;
-        }
+        return Addresses.parseHostPort(text);
     }
 
     /** This host's public IPv6 endpoint for the given port, or "". */

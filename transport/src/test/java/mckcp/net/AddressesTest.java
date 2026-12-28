@@ -1,0 +1,92 @@
+package mckcp.net;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.net.InetSocketAddress;
+
+import org.junit.jupiter.api.Test;
+
+class AddressesTest {
+
+    @Test
+    void recognisesRendezvousAddresses() {
+        assertTrue(Addresses.isP2p("p2p"));
+        assertTrue(Addresses.isP2p("P2P"));
+        assertTrue(Addresses.isP2p("p2p:secret"));
+        assertTrue(Addresses.isP2p("  p2p:secret  "));
+        assertFalse(Addresses.isP2p("p2p:"));
+        assertFalse(Addresses.isP2p("p2px"));
+        assertFalse(Addresses.isP2p("udp:1.2.3.4:25565"));
+        assertFalse(Addresses.isP2p(null));
+    }
+
+    @Test
+    void recognisesUdpAddressesCaseInsensitively() {
+        assertTrue(Addresses.isUdp("udp:1.2.3.4:25565"));
+        assertTrue(Addresses.isUdp("UDP:1.2.3.4:25565"));
+        assertTrue(Addresses.isUdp("UdP:[::1]:25565"));
+        assertFalse(Addresses.isUdp("udp:"));
+        assertFalse(Addresses.isUdp("udpx:1.2.3.4:25565"));
+        assertFalse(Addresses.isUdp("p2p:x"));
+        assertFalse(Addresses.isUdp(null));
+    }
+
+    @Test
+    void parsesUdpTargets() {
+        InetSocketAddress v4 = Addresses.udpTarget("udp:203.0.113.7:25565");
+        assertNotNull(v4);
+        assertEquals(25565, v4.getPort());
+        assertEquals("203.0.113.7", v4.getAddress().getHostAddress());
+
+        InetSocketAddress v6 = Addresses.udpTarget("UDP:[2408:8215:3c1b:2331::1]:25565");
+        assertNotNull(v6);
+        assertEquals(25565, v6.getPort());
+        assertTrue(v6.getAddress().getHostAddress().contains("2408:8215"));
+
+        // a secret suffix is not part of the endpoint
+        InetSocketAddress withSecret = Addresses.udpTarget("udp:203.0.113.7:25565#topsecret");
+        assertNotNull(withSecret);
+        assertEquals(25565, withSecret.getPort());
+
+        // port 0 and garbage are rejected
+        assertNull(Addresses.udpTarget("udp:203.0.113.7:0"));
+        assertNull(Addresses.udpTarget("udp:203.0.113.7"));
+        assertNull(Addresses.udpTarget("udp::25565"));
+        assertNull(Addresses.udpTarget("udp:not a host:25565"));
+    }
+
+    @Test
+    void udpSecretFallsBackToTheConstant() {
+        assertEquals("topsecret", Addresses.udpPsk("udp:203.0.113.7:25565#topsecret", "fallback"));
+        assertEquals("fallback", Addresses.udpPsk("udp:203.0.113.7:25565", "fallback"));
+        assertEquals("fallback", Addresses.udpPsk("udp:203.0.113.7:25565#", "fallback"));
+        assertEquals("fallback", Addresses.udpPsk(null, "fallback"));
+    }
+
+    @Test
+    void rendezvousSecretFallsBackToTheConstant() {
+        assertEquals("secret", Addresses.pskFromP2p("p2p:secret", "fallback"));
+        assertEquals("fallback", Addresses.pskFromP2p("p2p", "fallback"));
+        assertEquals("fallback", Addresses.pskFromP2p("p2p:", "fallback"));
+        assertEquals("fallback", Addresses.pskFromP2p(null, "fallback"));
+    }
+
+    @Test
+    void formatsAndParsesEndpoints() {
+        InetSocketAddress v4 = Addresses.parseHostPort("203.0.113.7:25565");
+        assertNotNull(v4);
+        assertEquals("203.0.113.7:25565", Addresses.format(v4));
+
+        InetSocketAddress v6 = Addresses.parseHostPort("[2408:8215::1]:25565");
+        assertNotNull(v6);
+        assertEquals("[2408:8215:0:0:0:0:0:1]:25565", Addresses.format(v6));
+        assertNotNull(Addresses.parseHostPort(Addresses.format(v6)));
+
+        assertNull(Addresses.parseHostPort("203.0.113.7"));
+        assertNull(Addresses.parseHostPort("203.0.113.7:70000"));
+    }
+}

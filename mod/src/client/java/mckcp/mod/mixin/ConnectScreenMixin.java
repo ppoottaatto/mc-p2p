@@ -1,5 +1,7 @@
 package mckcp.mod.mixin;
 
+import java.net.InetSocketAddress;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.DisconnectedScreen;
@@ -28,7 +30,8 @@ import mckcp.mod.P2pEndpoint;
 @Mixin(ConnectScreen.class)
 public class ConnectScreenMixin {
 
-    private static final String FAILURE_TEXT = "P2P\u6253\u6d1e\u5931\u8d25";
+    private static final String PUNCH_FAILED = "P2P\u6253\u6d1e\u5931\u8d25";
+    private static final String DIRECT_FAILED = "UDP \u76f4\u8fde\u5931\u8d25";
 
     @Redirect(
             method = "startConnecting",
@@ -41,34 +44,68 @@ public class ConnectScreenMixin {
                             + "Lnet/minecraft/client/multiplayer/TransferState;)V"))
     private static void mcP2p$connect(ConnectScreen screen, Minecraft minecraft, ServerAddress address,
                                       ServerData serverData, TransferState transferState) {
-        // The entry's address carries the secret, so prefer it over the
+        // The entry's address carries the configuration, so prefer it over the
         // (already rewritten) resolved address.
-        String raw = serverData != null ? serverData.ip : address.getHost();
-        boolean p2p = P2pEndpoint.isP2pAddress(raw) || P2pEndpoint.isP2pHost(address.getHost());
+        String raw = serverData != null && serverData.ip != null && !serverData.ip.isBlank()
+                ? serverData.ip
+                : address.getHost();
 
         ConnectScreenAccess access = (ConnectScreenAccess) screen;
-        if (!p2p) {
+
+        if (P2pEndpoint.isUdpAddress(raw)) {
+            connectDirect(screen, access, minecraft, raw, serverData, transferState);
+            return;
+        }
+        if (!P2pEndpoint.isP2pAddress(raw) && !P2pEndpoint.isP2pHost(address.getHost())) {
             access.mcP2p$invokeConnect(minecraft, address, serverData, transferState);
             return;
         }
+        connectRendezvous(screen, access, minecraft, raw, serverData, transferState);
+    }
 
+    private static void connectRendezvous(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
+                                          String raw, ServerData serverData, TransferState transferState) {
         String psk = P2pEndpoint.pskFrom(raw);
         P2pEndpoint.establish(psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
             if (minecraft.gui.screen() != screen) {
                 return; // cancelled while punching
             }
             if (error != null || bridge == null) {
-                Screen parent = access.mcP2p$parent();
-                P2pEndpoint.LOG.warn("[mc-p2p] hole punching failed: {}",
-                        error == null ? "unknown" : error.getMessage());
-                minecraft.gui.setScreen(new DisconnectedScreen(
-                        parent,
-                        Component.translatable("connect.failed"),
-                        Component.literal(FAILURE_TEXT)));
+                fail(access, minecraft, PUNCH_FAILED, error);
                 return;
             }
             access.mcP2p$invokeConnect(minecraft,
                     new ServerAddress("127.0.0.1", bridge.port()), serverData, transferState);
         }));
+    }
+
+    private static void connectDirect(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
+                                      String raw, ServerData serverData, TransferState transferState) {
+        InetSocketAddress target = P2pEndpoint.udpTarget(raw);
+        if (target == null) {
+            fail(access, minecraft, DIRECT_FAILED, null);
+            return;
+        }
+        String psk = P2pEndpoint.udpPsk(raw);
+        P2pEndpoint.establishDirect(target, psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
+            if (minecraft.gui.screen() != screen) {
+                return;
+            }
+            if (error != null || bridge == null) {
+                fail(access, minecraft, DIRECT_FAILED, error);
+                return;
+            }
+            access.mcP2p$invokeConnect(minecraft,
+                    new ServerAddress("127.0.0.1", bridge.port()), serverData, transferState);
+        }));
+    }
+
+    private static void fail(ConnectScreenAccess access, Minecraft minecraft, String text, Throwable error) {
+        Screen parent = access.mcP2p$parent();
+        P2pEndpoint.LOG.warn("[mc-p2p] connection failed: {}", error == null ? "invalid address" : error.getMessage());
+        minecraft.gui.setScreen(new DisconnectedScreen(
+                parent,
+                Component.translatable("connect.failed"),
+                Component.literal(text)));
     }
 }
