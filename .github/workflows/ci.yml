@@ -35,7 +35,7 @@ jobs:
             goarch=${target#*/}
             ext=""
             if [ "$goos" = "windows" ]; then ext=".exe"; fi
-            for cmd in mckcp mkclient mcping mcecho mcrtt mkprobe; do
+            for cmd in mckcp mkclient mcping mcecho mcrtt mkprobe mkcheck; do
               GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 \
                 go build -trimpath -ldflags "-s -w" \
                 -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"

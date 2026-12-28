@@ -24,6 +24,7 @@ func main() {
 		peer       = flag.String("peer", "", "static peer endpoint to punch (host:port)")
 		verbose    = flag.Bool("v", false, "verbose logging")
 		idle       = flag.Duration("idle", 90*time.Second, "close sessions idle for this long")
+		refresh    = flag.Duration("refresh", 45*time.Second, "re-check the public endpoint this often (dynamic IP / CGNAT)")
 	)
 	flag.Parse()
 
@@ -36,14 +37,15 @@ func main() {
 	servers := splitList(*stunList)
 
 	srv := tunnel.NewServer(tunnel.Config{
-		Listen:      *listen,
-		Target:      *target,
-		PSK:         *psk,
-		STUN:        servers,
-		Rendezvous:  *rendezvous,
-		Peer:        *peer,
-		Verbose:     *verbose,
-		IdleTimeout: *idle,
+		Listen:          *listen,
+		Target:          *target,
+		PSK:             *psk,
+		STUN:            servers,
+		Rendezvous:      *rendezvous,
+		Peer:            *peer,
+		Verbose:         *verbose,
+		IdleTimeout:     *idle,
+		RefreshInterval: *refresh,
 	}, logger)
 
 	sig := make(chan os.Signal, 1)

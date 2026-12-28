@@ -38,6 +38,24 @@
 | `docs/` | 架构、NAT 打洞原理、rendezvous 可替换性、协议细节 |
 | `.github/workflows/ci.yml` | 全部编译/测试在 GitHub Actions 完成 |
 
+## 先自检你的网络
+
+```powershell
+mkcheck.exe
+```
+
+它用同一个本地 UDP socket 分别问两个 STUN 服务器，比较返回的公网端点：
+
+```
+mapping behaviour : endpoint-independent (cone)
+verdict           : 打洞可行 / punching should work
+carrier grade NAT : not detected from the first hop
+public endpoint   : 1.2.3.4:54412
+```
+
+- 两个端点相同 → 锥形，能打洞（**在 CGNAT 后面也一样**，只要行为是锥形）；
+- 端口不同 / IP 不同 → 对称型，打洞会失败，别折腾了。
+
 ## 快速开始
 
 ### 1. 家里的机器
@@ -54,7 +72,6 @@ mckcp.exe -listen :26000 -target 127.0.0.1:26000 -psk "换成你自己的密码"
   日志里的 IP 是打码的。
 
 ### 2. 玩家
-
 把 `mod/build/libs/mc-p2p-1.0.0.jar` 丢进 `mods/`（Fabric Loader ≥ 0.20.1，Java 25，
 **不需要 Fabric API**）。第一次进游戏会在多人游戏列表里自动出现一张卡片：
 
@@ -204,5 +221,9 @@ KCP 段是标准 24 字节头（无 FEC），所以这个实现可以和任何�
   `https://ntfy.sh`，任意一个通就行；也可以换成自建 mosquitto/ntfy，或用 `-peer` 完全关掉。
   它只传几条几百字节的密文，游戏数据一个字节都不经过。
 - 对称型 NAT（symmetric NAT）打洞会失败，此时按需求**不尝试中转**，直接显示 `P2P打洞失败`。
+  **CGNAT 本身不是问题**，只要端到端行为仍是锥形（用 `mkcheck.exe` 一测便知），详见
+  `docs/NAT-TRAVERSAL.md`。
+- 动态公网 IP 没问题：服务端每 45 秒重查一次公网端点（`-refresh`），变了就立刻重新发布；
+  客户端连续失败 3 次会自动重建路径。
 - 服务端 `mckcp` 需要先启动（或重启后客户端重连），因为打洞是一次性的。
 - 隧道不改变 Minecraft 的 `online-mode` 等任何服务端配置。

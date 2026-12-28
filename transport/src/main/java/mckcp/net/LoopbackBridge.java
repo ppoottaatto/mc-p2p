@@ -27,6 +27,17 @@ public final class LoopbackBridge implements Closeable {
     private final Thread acceptor;
     private final long channelTimeoutMs;
 
+    /**
+     * Consecutive channel failures. When the home address changes (dynamic
+     * public IP, re-created NAT binding) the punched path goes dead without
+     * any explicit signal, so after a few failures the bridge reports itself as
+     * closed and the next connection attempt rebuilds the whole path.
+     */
+    private final java.util.concurrent.atomic.AtomicInteger failures =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    private static final int MAX_FAILURES = 3;
+
     private volatile boolean running = true;
 
     public LoopbackBridge(P2pClient client, long channelTimeoutMs) throws IOException {
@@ -38,9 +49,18 @@ public final class LoopbackBridge implements Closeable {
         this.acceptor.start();
     }
 
-    /** True while the listener is accepting connections. */
+    /**
+     * True while the listener is usable. Once the punched path has failed a few
+     * times in a row this flips to false so that a new connection attempt
+     * re-runs STUN, rendezvous and punching instead of retrying a dead path.
+     */
     public boolean isOpen() {
-        return running && !listener.isClosed();
+        return running && !listener.isClosed() && failures.get() < MAX_FAILURES;
+    }
+
+    /** How many channel attempts failed in a row. */
+    public int consecutiveFailures() {
+        return failures.get();
     }
 
     /** The loopback port the game should connect to. */
@@ -72,8 +92,10 @@ public final class LoopbackBridge implements Closeable {
         try {
             socket.setTcpNoDelay(true);
             stream = client.open(channelTimeoutMs);
+            failures.set(0);
             pump(socket, stream);
         } catch (IOException e) {
+            failures.incrementAndGet();
             try {
                 socket.close();
             } catch (IOException ignored) {

@@ -37,6 +37,12 @@ type Config struct {
 	Verbose bool
 	// IdleTimeout closes sessions that saw no traffic for this long.
 	IdleTimeout time.Duration
+	// RefreshInterval re-checks the public endpoint this often, which both
+	// keeps the NAT binding alive and notices a changed address or port
+	// (dynamic public IP, PPPoE redial, CGNAT remapping).
+	RefreshInterval time.Duration
+	// ProbeTimeout bounds one STUN probe issued by the refresh loop.
+	ProbeTimeout time.Duration
 }
 
 // Server accepts KCP channels and bridges each of them to a TCP connection to
@@ -58,9 +64,21 @@ type Server struct {
 
 	public atomic.Value // string, the STUN discovered endpoint
 
+	transports []rendezvous.Transport
+
+	probeMu  sync.Mutex
+	probe    *pendingProbe
+	probeIdx int
+
 	stop  chan struct{}
 	ready chan struct{}
 	once  sync.Once
+}
+
+// pendingProbe is a STUN request whose answer is consumed by the read loop.
+type pendingProbe struct {
+	req    *stun.Request
+	result chan *net.UDPAddr
 }
 
 type session struct {
@@ -85,6 +103,12 @@ type session struct {
 func NewServer(cfg Config, logger *log.Logger) *Server {
 	if cfg.IdleTimeout <= 0 {
 		cfg.IdleTimeout = 90 * time.Second
+	}
+	if cfg.RefreshInterval <= 0 {
+		cfg.RefreshInterval = 45 * time.Second
+	}
+	if cfg.ProbeTimeout <= 0 {
+		cfg.ProbeTimeout = 2 * time.Second
 	}
 	return &Server{
 		cfg:      cfg,
@@ -132,6 +156,7 @@ func (s *Server) Run() error {
 	}
 	go s.punchLoop()
 	go s.tickLoop()
+	go s.refreshLoop()
 
 	buf := make([]byte, proto.MaxDatagram)
 	for {
@@ -192,12 +217,110 @@ func (s *Server) discover() {
 			s.logf("stun %s failed: %v", server, err)
 			continue
 		}
-		ep := proto.EndpointOf(addr)
-		s.public.Store(ep)
-		s.log.Printf("public endpoint: %s (via %s)", redact(ep), server)
+		s.setPublic(addr, server)
 		return
 	}
 	s.log.Printf("warning: no STUN server answered; punch targets cannot be advertised")
+}
+
+// refreshLoop re-checks the public endpoint so that a dynamic address, a
+// re-dialled PPPoE session or a re-allocated CGNAT port is picked up without
+// restarting the tunnel. The probe runs through the read loop, so it never
+// steals a packet from an active session.
+func (s *Server) refreshLoop() {
+	if len(s.cfg.STUN) == 0 {
+		return
+	}
+	ticker := time.NewTicker(s.cfg.RefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-ticker.C:
+			s.refresh()
+		}
+	}
+}
+
+func (s *Server) refresh() {
+	server := s.cfg.STUN[s.probeIdx%len(s.cfg.STUN)]
+	s.probeIdx++
+
+	req, err := stun.NewRequest(server)
+	if err != nil {
+		return
+	}
+	pending := &pendingProbe{req: req, result: make(chan *net.UDPAddr, 1)}
+
+	s.probeMu.Lock()
+	s.probe = pending
+	s.probeMu.Unlock()
+
+	defer func() {
+		s.probeMu.Lock()
+		if s.probe == pending {
+			s.probe = nil
+		}
+		s.probeMu.Unlock()
+	}()
+
+	if err := req.Send(s.conn); err != nil {
+		return
+	}
+	select {
+	case addr := <-pending.result:
+		s.logf("stun refresh via %s: %s", server, redact(proto.EndpointOf(addr)))
+		s.setPublic(addr, server)
+	case <-time.After(s.cfg.ProbeTimeout):
+		s.logf("stun refresh via %s timed out", server)
+	case <-s.stop:
+	}
+}
+
+// checkStun gives the read loop a chance to answer an outstanding probe.
+func (s *Server) checkStun(b []byte, from *net.UDPAddr) {
+	s.probeMu.Lock()
+	pending := s.probe
+	s.probeMu.Unlock()
+	if pending == nil {
+		return
+	}
+	if addr, ok := pending.req.Match(b, from); ok {
+		select {
+		case pending.result <- addr:
+		default:
+		}
+	}
+}
+
+func (s *Server) setPublic(addr *net.UDPAddr, via string) {
+	ep := proto.EndpointOf(addr)
+	old := s.PublicEndpoint()
+	if old == ep {
+		return
+	}
+	s.public.Store(ep)
+	if old == "" {
+		s.log.Printf("public endpoint: %s (via %s)", redact(ep), via)
+	} else {
+		s.log.Printf("public endpoint changed: %s -> %s (via %s)", redact(old), redact(ep), via)
+	}
+	s.republish()
+}
+
+// republish refreshes the announcement on every transport, so the retained
+// message a new client sees immediately is not stale.
+func (s *Server) republish() {
+	ep := s.PublicEndpoint()
+	if ep == "" {
+		return
+	}
+	for _, transport := range s.transports {
+		if err := transport.Publish("srv", ep); err != nil {
+			s.logf("republish on %s failed: %v", transport.Name(), err)
+		}
+	}
 }
 
 func (s *Server) startRendezvous() {
@@ -213,11 +336,14 @@ func (s *Server) startRendezvous() {
 		}
 		s.log.Printf("rendezvous: %s", transport.Name())
 		transport.Start()
+		s.transports = append(s.transports, transport)
 		go s.serveRendezvous(transport)
 	}
 	if len(specs) == 0 {
 		s.log.Printf("rendezvous disabled: only static peers can connect")
+		return
 	}
+	go s.republish()
 }
 
 // serveRendezvous answers connect attempts that arrive on one transport, on
@@ -331,6 +457,7 @@ func (s *Server) tickLoop() {
 func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
 	pkt, err := proto.Parse(b)
 	if err != nil {
+		s.checkStun(b, from)
 		return
 	}
 	switch pkt.Type {

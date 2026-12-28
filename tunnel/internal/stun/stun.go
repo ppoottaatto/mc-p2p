@@ -1,6 +1,13 @@
 // Package stun implements the small subset of RFC 5389 needed to learn the
 // public address of a UDP socket: a plain Binding Request and XOR-MAPPED-ADDRESS
 // parsing.
+//
+// It offers two shapes for two different situations:
+//
+//   - Discover, which owns the socket for the duration of the exchange (used at
+//     startup before the read loop runs), and
+//   - Request, whose Send/Match pair lets an already running read loop answer
+//     the probe without stealing packets from the tunnel.
 package stun
 
 import (
@@ -29,6 +36,51 @@ var Servers = []string{
 	"stun.cloudflare.com:3478",
 }
 
+// Request is one outstanding binding request.
+type Request struct {
+	TxID   [12]byte
+	Server *net.UDPAddr
+
+	packet []byte
+}
+
+// NewRequest builds a binding request for the given server.
+func NewRequest(server string) (*Request, error) {
+	raddr, err := net.ResolveUDPAddr("udp", server)
+	if err != nil {
+		return nil, err
+	}
+	r := &Request{Server: raddr}
+	if _, err := rand.Read(r.TxID[:]); err != nil {
+		return nil, err
+	}
+	packet := make([]byte, 20)
+	binary.BigEndian.PutUint16(packet[0:], bindingRequest)
+	binary.BigEndian.PutUint16(packet[2:], 0)
+	binary.BigEndian.PutUint32(packet[4:], magicCookie)
+	copy(packet[8:], r.TxID[:])
+	r.packet = packet
+	return r, nil
+}
+
+// Send transmits the request on conn.
+func (r *Request) Send(conn *net.UDPConn) error {
+	_, err := conn.WriteToUDP(r.packet, r.Server)
+	return err
+}
+
+// Match reports whether b is the answer to this request.
+func (r *Request) Match(b []byte, from *net.UDPAddr) (*net.UDPAddr, bool) {
+	if from == nil || !from.IP.Equal(r.Server.IP) || from.Port != r.Server.Port {
+		return nil, false
+	}
+	addr, err := parseResponse(b, r.TxID)
+	if err != nil {
+		return nil, false
+	}
+	return addr, true
+}
+
 // Discover sends a binding request from conn and returns the reflexive
 // address. The socket must not be read by anybody else while this runs; the
 // read deadline it sets is cleared again before returning so that the caller
@@ -36,23 +88,11 @@ var Servers = []string{
 func Discover(conn *net.UDPConn, server string, timeout time.Duration) (*net.UDPAddr, error) {
 	defer conn.SetReadDeadline(time.Time{})
 
-	raddr, err := net.ResolveUDPAddr("udp", server)
+	req, err := NewRequest(server)
 	if err != nil {
 		return nil, err
 	}
-
-	var txid [12]byte
-	if _, err := rand.Read(txid[:]); err != nil {
-		return nil, err
-	}
-
-	req := make([]byte, 20)
-	binary.BigEndian.PutUint16(req[0:], bindingRequest)
-	binary.BigEndian.PutUint16(req[2:], 0)
-	binary.BigEndian.PutUint32(req[4:], magicCookie)
-	copy(req[8:], txid[:])
-
-	if _, err := conn.WriteToUDP(req, raddr); err != nil {
+	if err := req.Send(conn); err != nil {
 		return nil, err
 	}
 
@@ -74,14 +114,9 @@ func Discover(conn *net.UDPConn, server string, timeout time.Duration) (*net.UDP
 			}
 			return nil, err
 		}
-		if from.Port != raddr.Port || !from.IP.Equal(raddr.IP) {
-			continue // stray packet, not our STUN server
+		if addr, ok := req.Match(buf[:n], from); ok {
+			return addr, nil
 		}
-		addr, err := parseResponse(buf[:n], txid)
-		if err != nil {
-			continue
-		}
-		return addr, nil
 	}
 }
 
