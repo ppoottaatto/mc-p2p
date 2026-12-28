@@ -106,8 +106,8 @@ jobs:
       - name: java client over go tunnel
         run: |
           set -eu
-          /tmp/mcecho -listen 127.0.0.1:26001 &
-          /tmp/mckcp -listen :26002 -target 127.0.0.1:26001 -psk ci-test -stun off -rendezvous off &
+          /tmp/mcecho -listen 127.0.0.1:26002 &
+          /tmp/mckcp -port 26002 -psk ci-test -stun off -rendezvous off &
           sleep 2
           JAR=$(ls transport/build/libs/*cli.jar)
           java -cp "$JAR" mckcp.tools.BridgeMain --server 127.0.0.1:26002 --psk ci-test > /tmp/bridge.log 2>&1 &

@@ -53,6 +53,7 @@ public final class P2pClient implements Closeable {
 
     private volatile InetSocketAddress peer;
     private volatile boolean peerSettled;
+    private volatile boolean handshakeSucceeded;
     private volatile InetSocketAddress publicEndpoint;
     private volatile String publicEndpoint6 = "";
     private volatile boolean running = true;
@@ -120,10 +121,40 @@ public final class P2pClient implements Closeable {
         }
         client.peer = server;
 
-        // Best effort: a lost PUNCH_ACK does not prove the path is dead (the
-        // tunnel punches on its own timer), so the handshake decides.
-        client.punch(deadline);
+        // Do not block on punching: a directly reachable endpoint (typically
+        // IPv6, or IPv4 with the firewall open) answers the first HELLO, and
+        // the channel is up after one round trip. The puncher only runs in the
+        // background, to open the NAT for the endpoints that need it.
+        client.startPuncher(deadline);
         return client;
+    }
+
+    /**
+     * Sends PUNCH to every candidate until one answers or a channel is
+     * authenticated, so a path that works directly is never delayed by it.
+     */
+    private void startPuncher(long deadline) {
+        Thread puncher = new Thread(() -> {
+            long end = Math.min(deadline, System.currentTimeMillis() + 5000);
+            while (running && System.currentTimeMillis() < end) {
+                if (punchAcked.get() || handshakeSucceeded) {
+                    return;
+                }
+                byte[] token = Proto.randomBytes(8);
+                byte[] header = Proto.header(Proto.TYPE_PUNCH, 0, 0);
+                byte[] datagram = new byte[header.length + token.length];
+                System.arraycopy(header, 0, datagram, 0, header.length);
+                System.arraycopy(token, 0, datagram, header.length, token.length);
+                sendAll(datagram);
+                try {
+                    Thread.sleep(PUNCH_INTERVAL_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "mc-p2p-punch");
+        puncher.setDaemon(true);
+        puncher.start();
     }
 
     /** Binds a dual stack socket when the platform supports it. */
@@ -169,29 +200,6 @@ public final class P2pClient implements Closeable {
             }
         }
         return null;
-    }
-
-    /** Sends PUNCH to every known endpoint until one answers. */
-    private boolean punch(long deadline) {
-        long end = Math.min(deadline, System.currentTimeMillis() + 5000);
-        while (System.currentTimeMillis() < end) {
-            if (punchAcked.get()) {
-                return true;
-            }
-            byte[] token = Proto.randomBytes(8);
-            byte[] header = Proto.header(Proto.TYPE_PUNCH, 0, 0);
-            byte[] datagram = new byte[header.length + token.length];
-            System.arraycopy(header, 0, datagram, 0, header.length);
-            System.arraycopy(token, 0, datagram, header.length, token.length);
-            sendAll(datagram);
-            try {
-                Thread.sleep(PUNCH_INTERVAL_MS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return punchAcked.get();
     }
 
     private void startLoops() {
@@ -333,8 +341,7 @@ public final class P2pClient implements Closeable {
         }
     }
 
-    private void handleAck(Proto.Packet packet, InetAddress from, int fromPort) {
-        Channel channel = channels.get(packet.conv());
+    private void handleAck(Proto.Packet packet, InetAddress from, int fromPort) {        Channel channel = channels.get(packet.conv());
         if (channel == null || channel.keys != null || packet.bodyLength() < 48) {
             return;
         }
@@ -349,6 +356,7 @@ public final class P2pClient implements Closeable {
             return;
         }
         channel.keys = new Proto.Keys(psk, channel.nonceC, nonceS);
+        handshakeSucceeded = true;
 
         // The family that answered first is the one the session uses.
         if (!peerSettled) {

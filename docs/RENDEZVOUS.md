@@ -49,7 +49,7 @@
 
 ```powershell
 # 只用自建 broker
-mckcp.exe -listen :26000 -target 127.0.0.1:26000 -psk "随机串" -rendezvous "mqtt://自建地址:1883"
+mckcp.exe -port 25565 -psk "随机串" -rendezvous "mqtt://自建地址:1883"
 
 # 混着用
 mckcp.exe ... -rendezvous "mqtt://自建地址:1883,https://ntfy.sh"

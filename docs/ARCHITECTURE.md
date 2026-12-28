@@ -25,14 +25,14 @@ Minecraft 客户端
                                         │
 ════════════════════ 公网 P2P，无中转 ════════════════════
                                         │
-                                   UDP :26000
+                                   UDP :25565
                                         ▼
                                    mckcp（Go）
                                         │  按 conv 分发 → AES-GCM 解密 → Kcp(conv)
                                         ▼
                                    KcpStream(conv) → 两条拷贝线程
                                         ▼
-                                   TCP 127.0.0.1:26000
+                                   TCP 127.0.0.1:25565
                                         ▼
                                    Minecraft 服务端
 ```
