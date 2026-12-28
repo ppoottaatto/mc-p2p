@@ -17,6 +17,7 @@ package proto
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -113,28 +114,94 @@ func hmacOf(key []byte, parts ...[]byte) []byte {
 	return m.Sum(nil)
 }
 
+// Handshake modes carried in the first byte of a HELLO.
+const (
+	// ModeECDH derives the session key from an ephemeral X25519 exchange, the
+	// way the vanilla client does it: no shared secret, no authentication, but
+	// the traffic is encrypted.
+	ModeECDH byte = 0
+	// ModePSK authenticates with the shared secret.
+	ModePSK byte = 1
+)
+
+// Hello is a parsed handshake.
+type Hello struct {
+	Mode  byte
+	Nonce []byte
+	Data  []byte // HMAC in ModePSK, X25519 public key in ModeECDH
+}
+
+// AppendHello builds a HELLO body.
+func AppendHello(mode byte, nonce, data []byte) []byte {
+	out := make([]byte, 0, 1+len(nonce)+len(data))
+	out = append(out, mode)
+	out = append(out, nonce...)
+	out = append(out, data...)
+	return out
+}
+
+// ParseHello accepts both the current 49 byte form and the older 48 byte one,
+// which carried the MAC directly after the nonce.
+func ParseHello(body []byte) (Hello, bool) {
+	if len(body) >= 1+16+32 {
+		return Hello{Mode: body[0], Nonce: body[1:17], Data: body[17 : 1+16+32]}, true
+	}
+	if len(body) >= 48 {
+		return Hello{Mode: ModePSK, Nonce: body[0:16], Data: body[16:48]}, true
+	}
+	return Hello{}, false
+}
+
+// AppendAck builds a HELLO_ACK body: server nonce followed by the MAC (ModePSK)
+// or the server's ephemeral public key (ModeECDH).
+func AppendAck(nonceS, data []byte) []byte {
+	out := make([]byte, 0, len(nonceS)+len(data))
+	out = append(out, nonceS...)
+	out = append(out, data...)
+	return out
+}
+
+// ParseAck splits a HELLO_ACK body.
+func ParseAck(body []byte) (nonceS, data []byte, ok bool) {
+	if len(body) < 48 {
+		return nil, nil, false
+	}
+	return body[:16], body[16:48], true
+}
+
+// Ephemeral is one half of an X25519 exchange.
+type Ephemeral struct {
+	priv *ecdh.PrivateKey
+}
+
+// NewEphemeral generates a key pair.
+func NewEphemeral() (*Ephemeral, error) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return &Ephemeral{priv: priv}, nil
+}
+
+// Public returns the 32 byte public key.
+func (e *Ephemeral) Public() []byte {
+	return e.priv.PublicKey().Bytes()
+}
+
+// Shared computes the 32 byte shared secret with the peer's public key.
+func (e *Ephemeral) Shared(peer []byte) ([]byte, error) {
+	pub, err := ecdh.X25519().NewPublicKey(peer)
+	if err != nil {
+		return nil, err
+	}
+	return e.priv.ECDH(pub)
+}
+
 // HelloMAC authenticates a HELLO for conv with the client nonce.
 func HelloMAC(psk string, conv uint32, nonceC []byte) []byte {
 	var c [4]byte
 	binary.BigEndian.PutUint32(c[:], conv)
 	return hmacOf(PSKKey(psk), []byte("mk-hello"), c[:], nonceC)
-}
-
-// IsAnonymous reports whether a HELLO carries no authentication.
-//
-// A direct connection ("udp:host:port") has no shared secret to prove, so its
-// HELLO sends 32 zero bytes instead of a MAC. An HMAC is never all zero, so the
-// marker is unambiguous and the packet keeps its size.
-func IsAnonymous(mac []byte) bool {
-	if len(mac) != 32 {
-		return false
-	}
-	for _, b := range mac {
-		if b != 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // AckMAC authenticates the server's answer, binding both nonces.
@@ -165,7 +232,13 @@ func subkey(master []byte, label string) cipher.AEAD {
 
 // DeriveKeys builds the directional keys from the PSK and both nonces.
 func DeriveKeys(psk string, nonceC, nonceS []byte) *Keys {
-	master := hmacOf(PSKKey(psk), []byte("mk-session"), nonceC, nonceS)
+	return DeriveKeysFromSecret(PSKKey(psk), nonceC, nonceS)
+}
+
+// DeriveKeysFromSecret builds the directional keys from a raw session secret,
+// which is either the PSK or the X25519 shared secret.
+func DeriveKeysFromSecret(secret, nonceC, nonceS []byte) *Keys {
+	master := hmacOf(secret, []byte("mk-session"), nonceC, nonceS)
 	return &Keys{
 		c2s: subkey(master, "c2s"),
 		s2c: subkey(master, "s2c"),

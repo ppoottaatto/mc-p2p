@@ -37,6 +37,10 @@ public final class Proto {
     public static final byte TYPE_DATA = 5;
     public static final byte TYPE_BYE = 6;
 
+    /** HELLO modes: 0 = X25519 exchange, 1 = shared secret. */
+    public static final byte MODE_ECDH = 0;
+    public static final byte MODE_PSK = 1;
+
     public static final int MAX_DATAGRAM = 1500;
 
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -105,6 +109,56 @@ public final class Proto {
         return s.getBytes(StandardCharsets.US_ASCII);
     }
 
+    /** A parsed HELLO body. */
+    public record Hello(byte mode, byte[] nonce, byte[] data) {
+    }
+
+    /** A parsed HELLO_ACK body. */
+    public record Ack(byte[] nonce, byte[] data) {
+    }
+
+    /** Builds a HELLO body: mode, client nonce, MAC or public key. */
+    public static byte[] appendHello(byte mode, byte[] nonce, byte[] data) {
+        byte[] out = new byte[1 + nonce.length + data.length];
+        out[0] = mode;
+        System.arraycopy(nonce, 0, out, 1, nonce.length);
+        System.arraycopy(data, 0, out, 1 + nonce.length, data.length);
+        return out;
+    }
+
+    /** Parses a HELLO body, accepting the older 48 byte form without a mode byte. */
+    public static Hello parseHello(byte[] body, int offset, int length) {
+        if (length >= 49) {
+            return new Hello(body[offset], slice(body, offset + 1, 16), slice(body, offset + 17, 32));
+        }
+        if (length >= 48) {
+            return new Hello(MODE_PSK, slice(body, offset, 16), slice(body, offset + 16, 32));
+        }
+        return null;
+    }
+
+    /** Builds a HELLO_ACK body: server nonce, MAC or server public key. */
+    public static byte[] appendAck(byte[] nonce, byte[] data) {
+        byte[] out = new byte[nonce.length + data.length];
+        System.arraycopy(nonce, 0, out, 0, nonce.length);
+        System.arraycopy(data, 0, out, nonce.length, data.length);
+        return out;
+    }
+
+    /** Parses a HELLO_ACK body. */
+    public static Ack parseAck(byte[] body, int offset, int length) {
+        if (length < 48) {
+            return null;
+        }
+        return new Ack(slice(body, offset, 16), slice(body, offset + 16, 32));
+    }
+
+    private static byte[] slice(byte[] source, int offset, int length) {
+        byte[] out = new byte[length];
+        System.arraycopy(source, offset, out, 0, length);
+        return out;
+    }
+
     public static byte[] helloMac(String psk, int conv, byte[] nonceC) {
         byte[] c = new byte[4];
         putInt(c, 0, conv);
@@ -128,7 +182,12 @@ public final class Proto {
         private final Cipher openS2C;
 
         public Keys(String psk, byte[] nonceC, byte[] nonceS) {
-            byte[] master = hmac(pskKey(psk), ascii("mk-session"), nonceC, nonceS);
+            this(pskKey(psk), nonceC, nonceS);
+        }
+
+        /** Builds the keys from a raw session secret: the PSK or an X25519 result. */
+        public Keys(byte[] secret, byte[] nonceC, byte[] nonceS) {
+            byte[] master = hmac(secret, ascii("mk-session"), nonceC, nonceS);
             this.c2s = new SecretKeySpec(Arrays.copyOf(hmac(master, ascii("c2s")), 16), "AES");
             this.s2c = new SecretKeySpec(Arrays.copyOf(hmac(master, ascii("s2c")), 16), "AES");
             this.sealC2S = newCipher();

@@ -97,6 +97,9 @@ type session struct {
 	keys   *proto.Keys
 	nonceC []byte
 	nonceS []byte
+	// ackData is the MAC (ModePSK) or the server public key (ModeECDH) that
+	// goes into every HELLO_ACK for this channel.
+	ackData []byte
 
 	// anonymous channels carry plaintext KCP segments: there is no secret to
 	// derive a key from, and pretending otherwise would only be obfuscation.
@@ -535,10 +538,6 @@ func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
 			return
 		}
 		sess.seen.Store(time.Now().UnixMilli())
-		if sess.anonymous {
-			sess.stream.HandlePacket(pkt.Body)
-			return
-		}
 		plain, err := sess.keys.Open(pkt.Body, pkt.Counter, true)
 		if err != nil {
 			return
@@ -553,20 +552,29 @@ func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
 }
 
 func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
-	if len(pkt.Body) < 48 {
+	hello, ok := proto.ParseHello(pkt.Body)
+	if !ok {
 		return
 	}
-	nonceC := append([]byte(nil), pkt.Body[:16]...)
-	mac := pkt.Body[16:48]
 
-	anonymous := proto.IsAnonymous(mac)
-	if !anonymous {
-		if !hmac.Equal(mac, proto.HelloMAC(s.cfg.PSK, pkt.Conv, nonceC)) {
+	var eph *proto.Ephemeral
+	switch hello.Mode {
+	case proto.ModePSK:
+		if !hmac.Equal(hello.Data, proto.HelloMAC(s.cfg.PSK, pkt.Conv, hello.Nonce)) {
 			s.logf("reject hello for conv %08x from %s (bad psk)", pkt.Conv, redact(proto.EndpointOf(from)))
 			return
 		}
-	} else if s.cfg.PSKOnly {
-		s.logf("reject anonymous hello for conv %08x from %s (psk-only)", pkt.Conv, redact(proto.EndpointOf(from)))
+	case proto.ModeECDH:
+		if s.cfg.PSKOnly {
+			s.logf("reject anonymous hello for conv %08x from %s (psk-only)", pkt.Conv, redact(proto.EndpointOf(from)))
+			return
+		}
+		ephemeral, err := proto.NewEphemeral()
+		if err != nil {
+			return
+		}
+		eph = ephemeral
+	default:
 		return
 	}
 
@@ -588,17 +596,29 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 
 	nonceS := proto.Rand(16)
 	sess := &session{
-		srv:       s,
-		conv:      pkt.Conv,
-		tcp:       tcp,
-		nonceC:    nonceC,
-		nonceS:    nonceS,
-		anonymous: anonymous,
-		created:   time.Now(),
+		srv:     s,
+		conv:    pkt.Conv,
+		tcp:     tcp,
+		nonceC:  hello.Nonce,
+		nonceS:  nonceS,
+		created: time.Now(),
 	}
-	if !anonymous {
-		sess.keys = proto.DeriveKeys(s.cfg.PSK, nonceC, nonceS)
+
+	switch hello.Mode {
+	case proto.ModePSK:
+		sess.keys = proto.DeriveKeys(s.cfg.PSK, hello.Nonce, nonceS)
+		sess.ackData = proto.AckMAC(s.cfg.PSK, pkt.Conv, hello.Nonce, nonceS)
+	case proto.ModeECDH:
+		shared, err := eph.Shared(hello.Data)
+		if err != nil {
+			tcp.Close()
+			return
+		}
+		sess.keys = proto.DeriveKeysFromSecret(shared, hello.Nonce, nonceS)
+		sess.ackData = eph.Public()
+		sess.anonymous = true
 	}
+
 	sess.addr.Store(from)
 	sess.seen.Store(time.Now().UnixMilli())
 	sess.stream = kcp.NewStream(pkt.Conv, func(b []byte) error { return sess.writeData(b) })
@@ -608,8 +628,8 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 	s.mu.Unlock()
 
 	sess.sendAck()
-	if anonymous {
-		s.logf("new anonymous channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
+	if sess.anonymous {
+		s.logf("new anonymous channel %08x from %s (x25519)", pkt.Conv, redact(proto.EndpointOf(from)))
 	} else {
 		s.logf("new channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
 	}
@@ -620,17 +640,6 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 	s.tmu.Lock()
 	delete(s.targets, proto.EndpointOf(from))
 	s.tmu.Unlock()
-}
-
-// DebugSessions renders session state, for tests only.
-func (s *Server) DebugSessions() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]string, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		out = append(out, fmt.Sprintf("%08x %s", sess.conv, sess.stream.Debug()))
-	}
-	return out
 }
 
 func (s *Server) get(conv uint32) *session {
@@ -664,13 +673,6 @@ func (sess *session) writeData(segment []byte) error {
 	if addr == nil {
 		return errors.New("no address")
 	}
-	if sess.anonymous {
-		buf := make([]byte, 0, proto.HeaderLen+len(segment))
-		buf = proto.AppendHeader(buf, proto.TypeData, sess.conv, 0)
-		buf = append(buf, segment...)
-		sess.srv.writeTo(addr, buf)
-		return nil
-	}
 	ctr := sess.ctrS.Add(1) - 1
 	sealed := sess.keys.Seal(segment, ctr, false)
 	buf := make([]byte, 0, proto.HeaderLen+len(sealed))
@@ -681,10 +683,8 @@ func (sess *session) writeData(segment []byte) error {
 }
 
 func (sess *session) sendAck() {
-	mac := proto.AckMAC(sess.srv.cfg.PSK, sess.conv, sess.nonceC, sess.nonceS)
 	buf := proto.AppendHeader(nil, proto.TypeHelloAck, sess.conv, 0)
-	buf = append(buf, sess.nonceS...)
-	buf = append(buf, mac...)
+	buf = append(buf, proto.AppendAck(sess.nonceS, sess.ackData)...)
 	addr := sess.addr.Load()
 	if addr == nil {
 		return

@@ -72,7 +72,8 @@ Minecraft 客户端
 
 失败路径：`P2pEndpoint.establish()` 抛异常 → 在**原版显示连接失败的那个屏幕**
 （`DisconnectedScreen`，标题用原版 `connect.failed`）里显示 `P2P打洞失败`；
-`udp:` 地址失败则显示 `UDP 直连失败`。
+`udp:` 地址失败则完全沿用原版：同样的 `connectFailedTitle`，原因用
+`Component.translatable("disconnect.genericReason", <异常信息>)`——和原版连接失败一模一样。
 
 地址里的密码（`p2p:<密码>`）是连接时读取的，所以改密码不需要重新编译；
 `bridge` 按密码缓存，密码一变就会重建整条路径。
@@ -148,16 +149,16 @@ kcp.SetMinRTO(25)         // 参考实现是 30ms，这里压到 25ms
 | 地址 | 握手 | 数据 | 谁能连 |
 | --- | --- | --- | --- |
 | `p2p:密码` | `HMAC-SHA256` 认证 | `AES-128-GCM` | 知道密码的人 |
-| `udp:host:port` | 32 字节零 MAC（匿名） | 明文 KCP 段 | 知道地址的人（除非服务端 `-psk-only`） |
+| `udp:host:port` | 临时 X25519 交换（不认证） | `AES-128-GCM` | 知道地址的人（除非服务端 `-psk-only`） |
 
 - 认证通道的密钥：`HMAC-SHA256` 认证 `HELLO`/`HELLO_ACK`，`HELLO` 里带 16 字节随机 nonce，
   重放旧握手得不到新的会话密钥。
 - 会话密钥：`HKDF` 风格派生（`HMAC(master, "c2s"/"s2c")`），两个方向独立，`AES-128-GCM`
   加密并认证每个 DATA 包；nonce = 4 字节方向前缀 + 8 字节计数器（计数器随包发送，
   因此 UDP 乱序不影响解密）。
-- 匿名通道没有密钥可派生，所以**不加密**，`HELLO` 用全零 MAC 表示"没有密钥可证明"。
-  这不是缺陷而是取舍：直连的安全边界就是"知道地址"，和普通公网 Minecraft 服务器一致。
-  服务端加 `-psk-only` 可以只保留认证通道。
+- 匿名通道**不认证但加密**：`HELLO` 带一个临时 X25519 公钥（`mode=0`），`HELLO_ACK`
+  带回服务端的公钥，双方用 ECDH 共享秘密走同一条派生流程。这就是原版"不用输密钥也有加密"
+  的做法；代价是没有身份认证，握手阶段可被中间人替换——和原版一致。
 - 未通过认证的 `HELLO` 直接丢弃，不回应、不建立 TCP 连接，避免被当成开放代理。
 - `PUNCH` 回包只是 8 字节回显，不放大流量。
 

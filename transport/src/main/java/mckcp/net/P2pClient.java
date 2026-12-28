@@ -259,32 +259,35 @@ public final class P2pClient implements Closeable {
     }
 
     private void sendHello(Channel channel) throws IOException {
-        // Anonymous channels send 32 zero bytes instead of a MAC: there is no
-        // secret to prove, and the tunnel only refuses them when it is started
-        // with -psk-only.
-        byte[] mac = channel.authenticated
-                ? Proto.helloMac(psk, channel.conv, channel.nonceC)
-                : new byte[32];
+        byte[] body;
+        if (channel.authenticated) {
+            body = Proto.appendHello(Proto.MODE_PSK, channel.nonceC,
+                    Proto.helloMac(psk, channel.conv, channel.nonceC));
+        } else {
+            // No secret to prove: offer an ephemeral X25519 key instead, the
+            // same way the vanilla client negotiates its session key.
+            if (channel.exchange == null) {
+                try {
+                    channel.exchange = KeyExchange.generate();
+                } catch (java.security.GeneralSecurityException e) {
+                    throw new IOException("cannot generate an X25519 key", e);
+                }
+            }
+            body = Proto.appendHello(Proto.MODE_ECDH, channel.nonceC, channel.exchange.publicKey());
+        }
         byte[] header = Proto.header(Proto.TYPE_HELLO, channel.conv, 0);
-        byte[] datagram = new byte[header.length + channel.nonceC.length + mac.length];
+        byte[] datagram = new byte[header.length + body.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
-        System.arraycopy(channel.nonceC, 0, datagram, header.length, channel.nonceC.length);
-        System.arraycopy(mac, 0, datagram, header.length + channel.nonceC.length, mac.length);
+        System.arraycopy(body, 0, datagram, header.length, body.length);
         sendAll(datagram);
     }
 
     void sendData(Channel channel, byte[] segment) throws IOException {
-        byte[] body;
-        long counter = 0;
-        if (channel.authenticated) {
-            if (channel.keys == null) {
-                throw new IOException("channel not ready");
-            }
-            counter = channel.counter.getAndIncrement();
-            body = channel.keys.seal(segment, counter, true);
-        } else {
-            body = segment;
+        if (channel.keys == null) {
+            throw new IOException("channel not ready");
         }
+        long counter = channel.counter.getAndIncrement();
+        byte[] body = channel.keys.seal(segment, counter, true);
         byte[] header = Proto.header(Proto.TYPE_DATA, channel.conv, counter);
         byte[] datagram = new byte[header.length + body.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
@@ -358,23 +361,36 @@ public final class P2pClient implements Closeable {
         }
     }
 
-    private void handleAck(Proto.Packet packet, InetAddress from, int fromPort) {        Channel channel = channels.get(packet.conv());
-        if (channel == null || channel.keys != null || packet.bodyLength() < 48) {
+    private void handleAck(Proto.Packet packet, InetAddress from, int fromPort) {
+        Proto.Ack ack = Proto.parseAck(packet.body(), packet.bodyOffset(), packet.bodyLength());
+        if (ack == null) {
             return;
         }
-        byte[] nonceS = new byte[16];
-        System.arraycopy(packet.body(), packet.bodyOffset(), nonceS, 0, 16);
+        Channel channel = channels.get(packet.conv());
+        if (channel == null || channel.keys != null) {
+            return;
+        }
 
         if (channel.authenticated) {
-            byte[] mac = new byte[32];
-            System.arraycopy(packet.body(), packet.bodyOffset() + 16, mac, 0, 32);
-            byte[] expected = Proto.ackMac(psk, packet.conv(), channel.nonceC, nonceS);
-            if (!MessageDigest.isEqual(expected, mac)) {
+            byte[] expected = Proto.ackMac(psk, packet.conv(), channel.nonceC, ack.nonce());
+            if (!MessageDigest.isEqual(expected, ack.data())) {
                 channel.failure = new AuthenticationException("the tunnel rejected the shared secret");
                 channel.ready.countDown();
                 return;
             }
-            channel.keys = new Proto.Keys(psk, channel.nonceC, nonceS);
+            channel.keys = new Proto.Keys(psk, channel.nonceC, ack.nonce());
+        } else {
+            try {
+                if (channel.exchange == null) {
+                    throw new java.security.GeneralSecurityException("no local key");
+                }
+                byte[] shared = channel.exchange.sharedSecret(ack.data());
+                channel.keys = new Proto.Keys(shared, channel.nonceC, ack.nonce());
+            } catch (java.security.GeneralSecurityException e) {
+                channel.failure = new IOException("bad server key", e);
+                channel.ready.countDown();
+                return;
+            }
         }
         handshakeSucceeded = true;
 
@@ -388,23 +404,16 @@ public final class P2pClient implements Closeable {
 
     private void handleData(Proto.Packet packet) {
         Channel channel = channels.get(packet.conv());
-        if (channel == null) {
+        if (channel == null || channel.keys == null) {
             return;
         }
         byte[] plain;
-        if (channel.keys != null) {
-            try {
-                byte[] cipher = new byte[packet.bodyLength()];
-                System.arraycopy(packet.body(), packet.bodyOffset(), cipher, 0, cipher.length);
-                plain = channel.keys.open(cipher, packet.counter(), false);
-            } catch (Exception e) {
-                return;
-            }
-        } else if (channel.authenticated) {
-            return; // authenticated channel that is not ready yet
-        } else {
-            plain = new byte[packet.bodyLength()];
-            System.arraycopy(packet.body(), packet.bodyOffset(), plain, 0, plain.length);
+        try {
+            byte[] cipher = new byte[packet.bodyLength()];
+            System.arraycopy(packet.body(), packet.bodyOffset(), cipher, 0, cipher.length);
+            plain = channel.keys.open(cipher, packet.counter(), false);
+        } catch (Exception e) {
+            return;
         }
         channel.stream.handlePacket(plain, 0, plain.length);
     }
@@ -488,6 +497,7 @@ public final class P2pClient implements Closeable {
         final CountDownLatch ready = new CountDownLatch(1);
 
         volatile Proto.Keys keys;
+        volatile KeyExchange exchange;
         volatile IOException failure;
 
         Channel(int conv, P2pClient client) {

@@ -31,7 +31,6 @@ import mckcp.mod.P2pEndpoint;
 public class ConnectScreenMixin {
 
     private static final String PUNCH_FAILED = "P2P\u6253\u6d1e\u5931\u8d25";
-    private static final String DIRECT_FAILED = "UDP \u76f4\u8fde\u5931\u8d25";
 
     @Redirect(
             method = "startConnecting",
@@ -83,7 +82,7 @@ public class ConnectScreenMixin {
                                       String raw, ServerData serverData, TransferState transferState) {
         InetSocketAddress target = P2pEndpoint.udpTarget(raw);
         if (target == null) {
-            fail(access, minecraft, DIRECT_FAILED, null);
+            failLikeVanilla(access, minecraft, new IllegalArgumentException("Invalid address"));
             return;
         }
         String secret = P2pEndpoint.udpSecret(raw);
@@ -92,7 +91,10 @@ public class ConnectScreenMixin {
                 return;
             }
             if (error != null || bridge == null) {
-                fail(access, minecraft, DIRECT_FAILED, error);
+                // Same screen vanilla shows for a failed connection, with the
+                // same reason format, so a direct connection fails exactly like
+                // any other unreachable server.
+                failLikeVanilla(access, minecraft, unwrap(error));
                 return;
             }
             access.mcP2p$invokeConnect(minecraft,
@@ -100,12 +102,30 @@ public class ConnectScreenMixin {
         }));
     }
 
+    /** Vanilla's own failure presentation: connectFailedTitle + generic reason. */
+    private static void failLikeVanilla(ConnectScreenAccess access, Minecraft minecraft, Throwable error) {
+        Screen parent = access.mcP2p$parent();
+        String detail = error == null || error.getMessage() == null ? "unknown" : error.getMessage();
+        P2pEndpoint.LOG.warn("[mc-p2p] direct connection failed: {}", detail);
+        minecraft.gui.setScreen(new DisconnectedScreen(
+                parent,
+                access.mcP2p$connectFailedTitle(),
+                Component.translatable("disconnect.genericReason", detail)));
+    }
+
+    private static Throwable unwrap(Throwable error) {
+        if (error instanceof java.util.concurrent.CompletionException && error.getCause() != null) {
+            return error.getCause();
+        }
+        return error;
+    }
+
     private static void fail(ConnectScreenAccess access, Minecraft minecraft, String text, Throwable error) {
         Screen parent = access.mcP2p$parent();
         P2pEndpoint.LOG.warn("[mc-p2p] connection failed: {}", error == null ? "invalid address" : error.getMessage());
         minecraft.gui.setScreen(new DisconnectedScreen(
                 parent,
-                Component.translatable("connect.failed"),
+                access.mcP2p$connectFailedTitle(),
                 Component.literal(text)));
     }
 }

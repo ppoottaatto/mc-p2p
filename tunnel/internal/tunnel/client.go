@@ -51,6 +51,7 @@ type clientChannel struct {
 	anonymous bool
 	acked     bool
 	stream    *kcp.Stream
+	eph       *proto.Ephemeral
 	keys      *proto.Keys
 	nonceC    []byte
 	ctrC      atomic.Uint64
@@ -178,27 +179,27 @@ func (c *Client) punch(conv uint32) {
 }
 
 func (c *Client) sendHello(ch *clientChannel) error {
-	var mac []byte
+	var body []byte
 	if ch.anonymous {
-		mac = make([]byte, 32) // all zero: "no secret to prove"
+		if ch.eph == nil {
+			eph, err := proto.NewEphemeral()
+			if err != nil {
+				return err
+			}
+			ch.eph = eph
+		}
+		body = proto.AppendHello(proto.ModeECDH, ch.nonceC, ch.eph.Public())
 	} else {
-		mac = proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC)
+		body = proto.AppendHello(proto.ModePSK, ch.nonceC, proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC))
 	}
 	buf := proto.AppendHeader(nil, proto.TypeHello, ch.conv, 0)
-	buf = append(buf, ch.nonceC...)
-	buf = append(buf, mac...)
+	buf = append(buf, body...)
 	return c.writeTo(buf)
 }
 
 func (c *Client) writeData(ch *clientChannel, segment []byte) error {
-	if ch.anonymous {
-		buf := make([]byte, 0, proto.HeaderLen+len(segment))
-		buf = proto.AppendHeader(buf, proto.TypeData, ch.conv, 0)
-		buf = append(buf, segment...)
-		return c.writeTo(buf)
-	}
 	if ch.keys == nil {
-		return errors.New("channel not authenticated")
+		return errors.New("channel not ready")
 	}
 	ctr := ch.ctrC.Add(1) - 1
 	sealed := ch.keys.Seal(segment, ctr, true)
@@ -241,17 +242,10 @@ func (c *Client) readLoop() {
 			c.mu.Lock()
 			ch := c.channels[pkt.Conv]
 			c.mu.Unlock()
-			if ch == nil {
+			if ch == nil || ch.keys == nil {
 				continue
 			}
 			ch.seen.Store(time.Now().UnixMilli())
-			if ch.anonymous {
-				ch.stream.HandlePacket(pkt.Body)
-				continue
-			}
-			if ch.keys == nil {
-				continue
-			}
 			plain, err := ch.keys.Open(pkt.Body, pkt.Counter, false)
 			if err != nil {
 				continue
@@ -269,7 +263,8 @@ func (c *Client) readLoop() {
 }
 
 func (c *Client) handleAck(pkt proto.Packet) {
-	if len(pkt.Body) < 48 {
+	nonceS, data, ok := proto.ParseAck(pkt.Body)
+	if !ok {
 		return
 	}
 	c.mu.Lock()
@@ -279,10 +274,23 @@ func (c *Client) handleAck(pkt proto.Packet) {
 		return
 	}
 	ch.acked = true
-	nonceS := pkt.Body[:16]
-	if !ch.anonymous {
+
+	if ch.anonymous {
+		if ch.eph == nil {
+			return
+		}
+		shared, err := ch.eph.Shared(data)
+		if err != nil {
+			select {
+			case ch.ready <- errors.New("bad server key"):
+			default:
+			}
+			return
+		}
+		ch.keys = proto.DeriveKeysFromSecret(shared, ch.nonceC, nonceS)
+	} else {
 		want := proto.AckMAC(c.cfg.PSK, pkt.Conv, ch.nonceC, nonceS)
-		if !hmac.Equal(want, pkt.Body[16:48]) {
+		if !hmac.Equal(want, data) {
 			select {
 			case ch.ready <- errors.New("server failed authentication"):
 			default:
