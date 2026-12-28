@@ -33,7 +33,7 @@ public class ServerAddressMixin {
             InetSocketAddress target = P2pEndpoint.udpTarget(address);
             int port = target == null
                     ? mckcp.net.Addresses.UNREACHABLE_PORT
-                    : P2pEndpoint.directPort(target, P2pEndpoint.udpPsk(address));
+                    : P2pEndpoint.directPort(target, P2pEndpoint.udpSecret(address));
             cir.setReturnValue(new ServerAddress("127.0.0.1", port));
         }
     }

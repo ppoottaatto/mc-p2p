@@ -112,7 +112,7 @@ public final class P2pEndpoint {
     /** The bridge, if one is up for this secret; used by the server list pinger. */
     public static LoopbackBridge readyFor(String psk) {
         synchronized (LOCK) {
-            if (bridge != null && bridge.isOpen() && bridgePeer == null && psk.equals(bridgePsk)) {
+            if (bridge != null && bridge.isOpen() && bridgePeer == null && java.util.Objects.equals(psk, bridgePsk)) {
                 return bridge;
             }
             return null;
@@ -120,10 +120,10 @@ public final class P2pEndpoint {
     }
 
     /** The bridge, if one is up for this direct endpoint. */
-    public static LoopbackBridge readyForDirect(InetSocketAddress peer, String psk) {
+    public static LoopbackBridge readyForDirect(InetSocketAddress peer, String secret) {
         synchronized (LOCK) {
             if (bridge != null && bridge.isOpen() && peer != null && peer.equals(bridgePeer)
-                    && psk.equals(bridgePsk)) {
+                    && java.util.Objects.equals(secret, bridgePsk)) {
                 return bridge;
             }
             return null;
@@ -137,8 +137,8 @@ public final class P2pEndpoint {
     }
 
     /** Port the pinger should use for a direct endpoint. */
-    public static int directPort(InetSocketAddress peer, String psk) {
-        LoopbackBridge ready = readyForDirect(peer, psk);
+    public static int directPort(InetSocketAddress peer, String secret) {
+        LoopbackBridge ready = readyForDirect(peer, secret);
         return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
     }
 
