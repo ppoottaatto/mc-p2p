@@ -22,9 +22,6 @@ func main() {
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "mkclient ", log.LstdFlags|log.Lmicroseconds)
-	if *psk == "" {
-		logger.Fatal("a shared secret is required: -psk or MCKCP_PSK")
-	}
 
 	err := tunnel.RunBridge(tunnel.ClientConfig{
 		Server:  *server,
