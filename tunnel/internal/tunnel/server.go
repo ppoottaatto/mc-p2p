@@ -26,8 +26,12 @@ type Config struct {
 	// Target is the TCP address of the Minecraft server, usually
 	// "127.0.0.1:26000".
 	Target string
-	// PSK is the shared secret. Both sides must use the same value.
+	// PSK is the shared secret used by rendezvous clients. It may be empty, in
+	// which case only anonymous direct connections are served.
 	PSK string
+	// PSKOnly rejects anonymous direct connections, so only clients that know
+	// the secret can use the tunnel.
+	PSKOnly bool
 	// STUN servers used to learn the public UDP endpoint.
 	STUN []string
 	// Rendezvous is the ntfy compatible base URL, empty disables it.
@@ -93,6 +97,10 @@ type session struct {
 	keys   *proto.Keys
 	nonceC []byte
 	nonceS []byte
+
+	// anonymous channels carry plaintext KCP segments: there is no secret to
+	// derive a key from, and pretending otherwise would only be obfuscation.
+	anonymous bool
 
 	ctrS atomic.Uint64
 	seen atomic.Int64
@@ -527,6 +535,10 @@ func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
 			return
 		}
 		sess.seen.Store(time.Now().UnixMilli())
+		if sess.anonymous {
+			sess.stream.HandlePacket(pkt.Body)
+			return
+		}
 		plain, err := sess.keys.Open(pkt.Body, pkt.Counter, true)
 		if err != nil {
 			return
@@ -546,8 +558,15 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 	}
 	nonceC := append([]byte(nil), pkt.Body[:16]...)
 	mac := pkt.Body[16:48]
-	if !hmac.Equal(mac, proto.HelloMAC(s.cfg.PSK, pkt.Conv, nonceC)) {
-		s.logf("reject hello for conv %08x from %s (bad psk)", pkt.Conv, redact(proto.EndpointOf(from)))
+
+	anonymous := proto.IsAnonymous(mac)
+	if !anonymous {
+		if !hmac.Equal(mac, proto.HelloMAC(s.cfg.PSK, pkt.Conv, nonceC)) {
+			s.logf("reject hello for conv %08x from %s (bad psk)", pkt.Conv, redact(proto.EndpointOf(from)))
+			return
+		}
+	} else if s.cfg.PSKOnly {
+		s.logf("reject anonymous hello for conv %08x from %s (psk-only)", pkt.Conv, redact(proto.EndpointOf(from)))
 		return
 	}
 
@@ -569,13 +588,16 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 
 	nonceS := proto.Rand(16)
 	sess := &session{
-		srv:     s,
-		conv:    pkt.Conv,
-		tcp:     tcp,
-		keys:    proto.DeriveKeys(s.cfg.PSK, nonceC, nonceS),
-		nonceC:  nonceC,
-		nonceS:  nonceS,
-		created: time.Now(),
+		srv:       s,
+		conv:      pkt.Conv,
+		tcp:       tcp,
+		nonceC:    nonceC,
+		nonceS:    nonceS,
+		anonymous: anonymous,
+		created:   time.Now(),
+	}
+	if !anonymous {
+		sess.keys = proto.DeriveKeys(s.cfg.PSK, nonceC, nonceS)
 	}
 	sess.addr.Store(from)
 	sess.seen.Store(time.Now().UnixMilli())
@@ -586,7 +608,11 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 	s.mu.Unlock()
 
 	sess.sendAck()
-	s.logf("new channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
+	if anonymous {
+		s.logf("new anonymous channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
+	} else {
+		s.logf("new channel %08x from %s", pkt.Conv, redact(proto.EndpointOf(from)))
+	}
 
 	go sess.pumpToTCP()
 	go sess.pumpFromTCP()
@@ -634,15 +660,22 @@ func (s *Server) logf(format string, args ...any) {
 }
 
 func (sess *session) writeData(segment []byte) error {
+	addr := sess.addr.Load()
+	if addr == nil {
+		return errors.New("no address")
+	}
+	if sess.anonymous {
+		buf := make([]byte, 0, proto.HeaderLen+len(segment))
+		buf = proto.AppendHeader(buf, proto.TypeData, sess.conv, 0)
+		buf = append(buf, segment...)
+		sess.srv.writeTo(addr, buf)
+		return nil
+	}
 	ctr := sess.ctrS.Add(1) - 1
 	sealed := sess.keys.Seal(segment, ctr, false)
 	buf := make([]byte, 0, proto.HeaderLen+len(sealed))
 	buf = proto.AppendHeader(buf, proto.TypeData, sess.conv, ctr)
 	buf = append(buf, sealed...)
-	addr := sess.addr.Load()
-	if addr == nil {
-		return errors.New("no address")
-	}
 	sess.srv.writeTo(addr, buf)
 	return nil
 }

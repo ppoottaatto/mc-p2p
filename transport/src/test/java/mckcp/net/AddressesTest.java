@@ -60,11 +60,11 @@ class AddressesTest {
     }
 
     @Test
-    void udpSecretFallsBackToTheConstant() {
-        assertEquals("topsecret", Addresses.udpPsk("udp:203.0.113.7:25565#topsecret", "fallback"));
-        assertEquals("fallback", Addresses.udpPsk("udp:203.0.113.7:25565", "fallback"));
-        assertEquals("fallback", Addresses.udpPsk("udp:203.0.113.7:25565#", "fallback"));
-        assertEquals("fallback", Addresses.udpPsk(null, "fallback"));
+    void udpSecretIsOptional() {
+        assertEquals("topsecret", Addresses.udpSecret("udp:203.0.113.7:25565#topsecret"));
+        assertNull(Addresses.udpSecret("udp:203.0.113.7:25565"), "a plain direct address is anonymous");
+        assertNull(Addresses.udpSecret("udp:203.0.113.7:25565#"));
+        assertNull(Addresses.udpSecret(null));
     }
 
     @Test

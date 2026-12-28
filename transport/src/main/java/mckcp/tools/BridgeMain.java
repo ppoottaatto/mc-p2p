@@ -52,7 +52,7 @@ public final class BridgeMain {
                 System.exit(2);
                 return;
             }
-            client = P2pClient.direct(Addresses.udpPsk(address, psk), target);
+            client = P2pClient.direct(Addresses.udpSecret(address), target);
             System.out.println("PEER " + Addresses.format(target));
         } else if (spec != null) {
             client = P2pClient.establish(psk, spec.split(","), timeout);

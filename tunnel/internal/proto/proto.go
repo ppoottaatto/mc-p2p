@@ -120,6 +120,23 @@ func HelloMAC(psk string, conv uint32, nonceC []byte) []byte {
 	return hmacOf(PSKKey(psk), []byte("mk-hello"), c[:], nonceC)
 }
 
+// IsAnonymous reports whether a HELLO carries no authentication.
+//
+// A direct connection ("udp:host:port") has no shared secret to prove, so its
+// HELLO sends 32 zero bytes instead of a MAC. An HMAC is never all zero, so the
+// marker is unambiguous and the packet keeps its size.
+func IsAnonymous(mac []byte) bool {
+	if len(mac) != 32 {
+		return false
+	}
+	for _, b := range mac {
+		if b != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // AckMAC authenticates the server's answer, binding both nonces.
 func AckMAC(psk string, conv uint32, nonceC, nonceS []byte) []byte {
 	var c [4]byte

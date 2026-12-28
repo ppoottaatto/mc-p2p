@@ -15,7 +15,7 @@ func main() {
 	var (
 		server  = flag.String("server", "127.0.0.1:25565", "public endpoint of the home tunnel")
 		listen  = flag.String("listen", "127.0.0.1:25566", "local TCP address to expose")
-		psk     = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret (or MCKCP_PSK)")
+		psk     = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret (or MCKCP_PSK); empty means anonymous")
 		punch   = flag.Bool("punch", false, "punch the NAT before the handshake")
 		verbose = flag.Bool("v", false, "verbose logging")
 	)

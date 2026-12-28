@@ -47,6 +47,7 @@ public final class P2pClient implements Closeable {
     private static final int HELLO_INTERVAL_MS = 200;
 
     private final String psk;
+    private final boolean authenticated;
     private final DatagramSocket socket;
     private final Map<Integer, Channel> channels = new ConcurrentHashMap<>();
     private final List<InetSocketAddress> candidates = new CopyOnWriteArrayList<>();
@@ -66,18 +67,20 @@ public final class P2pClient implements Closeable {
     private P2pClient(String psk, DatagramSocket socket) {
         this.psk = psk;
         this.socket = socket;
+        this.authenticated = psk != null && !psk.isBlank();
     }
 
-    /** A client connected to a known endpoint without STUN or rendezvous. */
+    /**
+     * A client connected straight to a known endpoint: no STUN, no rendezvous
+     * and no punching. The handshake goes out immediately and either the
+     * endpoint answers or the connection fails.
+     */
     public static P2pClient direct(String psk, InetSocketAddress peer) throws IOException {
         P2pClient client = new P2pClient(psk, bindSocket());
         client.peer = peer;
         client.peerSettled = true;
         client.candidates.add(peer);
         client.startLoops();
-        // Punching still helps here: the tunnel answers PUNCH from anybody, and
-        // that reply is what opens its NAT for us.
-        client.startPuncher(System.currentTimeMillis() + 5000);
         return client;
     }
 
@@ -233,13 +236,13 @@ public final class P2pClient implements Closeable {
             while (System.currentTimeMillis() < deadline) {
                 if (channel.ready.await(HELLO_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
                     if (channel.failure != null) {
-                        throw new IOException(channel.failure);
+                        throw channel.failure;
                     }
                     ok = true;
                     return channel.stream;
                 }
                 if (channel.failure != null) {
-                    throw new IOException(channel.failure);
+                    throw channel.failure;
                 }
                 sendHello(channel);
             }
@@ -256,7 +259,12 @@ public final class P2pClient implements Closeable {
     }
 
     private void sendHello(Channel channel) throws IOException {
-        byte[] mac = Proto.helloMac(psk, channel.conv, channel.nonceC);
+        // Anonymous channels send 32 zero bytes instead of a MAC: there is no
+        // secret to prove, and the tunnel only refuses them when it is started
+        // with -psk-only.
+        byte[] mac = channel.authenticated
+                ? Proto.helloMac(psk, channel.conv, channel.nonceC)
+                : new byte[32];
         byte[] header = Proto.header(Proto.TYPE_HELLO, channel.conv, 0);
         byte[] datagram = new byte[header.length + channel.nonceC.length + mac.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
@@ -266,15 +274,21 @@ public final class P2pClient implements Closeable {
     }
 
     void sendData(Channel channel, byte[] segment) throws IOException {
-        if (channel.keys == null) {
-            throw new IOException("channel not authenticated");
+        byte[] body;
+        long counter = 0;
+        if (channel.authenticated) {
+            if (channel.keys == null) {
+                throw new IOException("channel not ready");
+            }
+            counter = channel.counter.getAndIncrement();
+            body = channel.keys.seal(segment, counter, true);
+        } else {
+            body = segment;
         }
-        long counter = channel.counter.getAndIncrement();
-        byte[] sealed = channel.keys.seal(segment, counter, true);
         byte[] header = Proto.header(Proto.TYPE_DATA, channel.conv, counter);
-        byte[] datagram = new byte[header.length + sealed.length];
+        byte[] datagram = new byte[header.length + body.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
-        System.arraycopy(sealed, 0, datagram, header.length, sealed.length);
+        System.arraycopy(body, 0, datagram, header.length, body.length);
 
         InetSocketAddress target = peer;
         if (target == null) {
@@ -350,15 +364,18 @@ public final class P2pClient implements Closeable {
         }
         byte[] nonceS = new byte[16];
         System.arraycopy(packet.body(), packet.bodyOffset(), nonceS, 0, 16);
-        byte[] mac = new byte[32];
-        System.arraycopy(packet.body(), packet.bodyOffset() + 16, mac, 0, 32);
-        byte[] expected = Proto.ackMac(psk, packet.conv(), channel.nonceC, nonceS);
-        if (!MessageDigest.isEqual(expected, mac)) {
-            channel.failure = "server failed authentication";
-            channel.ready.countDown();
-            return;
+
+        if (channel.authenticated) {
+            byte[] mac = new byte[32];
+            System.arraycopy(packet.body(), packet.bodyOffset() + 16, mac, 0, 32);
+            byte[] expected = Proto.ackMac(psk, packet.conv(), channel.nonceC, nonceS);
+            if (!MessageDigest.isEqual(expected, mac)) {
+                channel.failure = new AuthenticationException("the tunnel rejected the shared secret");
+                channel.ready.countDown();
+                return;
+            }
+            channel.keys = new Proto.Keys(psk, channel.nonceC, nonceS);
         }
-        channel.keys = new Proto.Keys(psk, channel.nonceC, nonceS);
         handshakeSucceeded = true;
 
         // The family that answered first is the one the session uses.
@@ -371,16 +388,23 @@ public final class P2pClient implements Closeable {
 
     private void handleData(Proto.Packet packet) {
         Channel channel = channels.get(packet.conv());
-        if (channel == null || channel.keys == null) {
+        if (channel == null) {
             return;
         }
         byte[] plain;
-        try {
-            byte[] cipher = new byte[packet.bodyLength()];
-            System.arraycopy(packet.body(), packet.bodyOffset(), cipher, 0, cipher.length);
-            plain = channel.keys.open(cipher, packet.counter(), false);
-        } catch (Exception e) {
-            return;
+        if (channel.keys != null) {
+            try {
+                byte[] cipher = new byte[packet.bodyLength()];
+                System.arraycopy(packet.body(), packet.bodyOffset(), cipher, 0, cipher.length);
+                plain = channel.keys.open(cipher, packet.counter(), false);
+            } catch (Exception e) {
+                return;
+            }
+        } else if (channel.authenticated) {
+            return; // authenticated channel that is not ready yet
+        } else {
+            plain = new byte[packet.bodyLength()];
+            System.arraycopy(packet.body(), packet.bodyOffset(), plain, 0, plain.length);
         }
         channel.stream.handlePacket(plain, 0, plain.length);
     }
@@ -457,16 +481,18 @@ public final class P2pClient implements Closeable {
     /** One channel; owns its KCP state and keys. */
     static final class Channel {
         final int conv;
+        final boolean authenticated;
         final KcpStream stream;
         final byte[] nonceC = Proto.randomBytes(16);
         final AtomicLong counter = new AtomicLong();
         final CountDownLatch ready = new CountDownLatch(1);
 
         volatile Proto.Keys keys;
-        volatile String failure;
+        volatile IOException failure;
 
         Channel(int conv, P2pClient client) {
             this.conv = conv;
+            this.authenticated = client.authenticated;
             this.stream = new KcpStream(conv, (buf, len) -> client.sendData(this, java.util.Arrays.copyOf(buf, len)));
         }
     }

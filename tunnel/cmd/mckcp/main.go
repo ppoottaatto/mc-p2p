@@ -20,7 +20,8 @@ import (
 func main() {
 	var (
 		port       = flag.Int("port", 25565, "port used for both the UDP listener and the TCP target")
-		psk        = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret (or MCKCP_PSK)")
+		psk        = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret for rendezvous clients (optional)")
+		pskOnly    = flag.Bool("psk-only", false, "reject direct clients that cannot present the shared secret")
 		stunList   = flag.String("stun", "stun.miwifi.com:3478,stun.chat.bilibili.com:3478,stun.cloudflare.com:3478", "comma separated STUN servers")
 		rendezvous = flag.String("rendezvous", "mqtt://broker.emqx.io:1883,mqtt://test.mosquitto.org:1883,https://ntfy.sh", "comma separated rendezvous transports (mqtt://host:1883 or https://ntfy.host), 'off' to disable")
 		peer       = flag.String("peer", "", "static peer endpoint to punch (host:port)")
@@ -32,23 +33,32 @@ func main() {
 
 	logger := log.New(os.Stdout, "mckcp ", log.LstdFlags|log.Lmicroseconds)
 
-	if *psk == "" {
-		logger.Fatal("a shared secret is required: -psk or MCKCP_PSK")
-	}
 	if *port <= 0 || *port > 65535 {
 		logger.Fatalf("invalid port %d", *port)
+	}
+	if *pskOnly && *psk == "" {
+		logger.Fatal("-psk-only needs -psk")
 	}
 
 	listenAddr := fmt.Sprintf(":%d", *port)
 	targetAddr := fmt.Sprintf("127.0.0.1:%d", *port)
 	servers := splitList(*stunList)
 
+	rendezvousSpec := *rendezvous
+	if *psk == "" {
+		// The rendezvous topic is derived from the secret, so without one there
+		// is nothing to derive and anonymous direct clients are the only mode.
+		rendezvousSpec = "off"
+		logger.Print("no shared secret: direct (anonymous) clients only, rendezvous disabled")
+	}
+
 	srv := tunnel.NewServer(tunnel.Config{
 		Listen:          listenAddr,
 		Target:          targetAddr,
 		PSK:             *psk,
+		PSKOnly:         *pskOnly,
 		STUN:            servers,
-		Rendezvous:      *rendezvous,
+		Rendezvous:      rendezvousSpec,
 		Peer:            *peer,
 		Verbose:         *verbose,
 		IdleTimeout:     *idle,

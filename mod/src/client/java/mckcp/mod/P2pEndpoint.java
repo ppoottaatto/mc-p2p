@@ -99,9 +99,9 @@ public final class P2pEndpoint {
         return Addresses.pskFromP2p(raw, PSK);
     }
 
-    /** Extracts the shared secret from a udp address, falling back to the constant. */
-    public static String udpPsk(String raw) {
-        return Addresses.udpPsk(raw, PSK);
+    /** Optional secret of a udp address; null means an anonymous direct connection. */
+    public static String udpSecret(String raw) {
+        return Addresses.udpSecret(raw);
     }
 
     /** Target of a udp address, or null when it is malformed. */
@@ -164,13 +164,17 @@ public final class P2pEndpoint {
         }, EXECUTOR);
     }
 
-    /** Brings a direct tunnel up to a known endpoint, reusing an existing bridge. */
-    public static CompletableFuture<LoopbackBridge> establishDirect(InetSocketAddress peer, String psk) {
-        String secret = psk == null || psk.isBlank() ? PSK : psk;
+    /**
+     * Brings a direct tunnel up to a known endpoint, reusing an existing bridge.
+     *
+     * @param secret shared secret, or null for an anonymous connection (which
+     *               is what a plain {@code udp:host:port} asks for)
+     */
+    public static CompletableFuture<LoopbackBridge> establishDirect(InetSocketAddress peer, String secret) {
         return CompletableFuture.supplyAsync(() -> {
             synchronized (LOCK) {
                 if (bridge != null && bridge.isOpen() && peer != null && peer.equals(bridgePeer)
-                        && secret.equals(bridgePsk)) {
+                        && java.util.Objects.equals(secret, bridgePsk)) {
                     return bridge;
                 }
                 closeLocked();

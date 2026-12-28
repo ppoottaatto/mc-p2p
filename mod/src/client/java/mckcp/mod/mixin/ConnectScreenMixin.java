@@ -86,8 +86,8 @@ public class ConnectScreenMixin {
             fail(access, minecraft, DIRECT_FAILED, null);
             return;
         }
-        String psk = P2pEndpoint.udpPsk(raw);
-        P2pEndpoint.establishDirect(target, psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
+        String secret = P2pEndpoint.udpSecret(raw);
+        P2pEndpoint.establishDirect(target, secret).whenComplete((bridge, error) -> minecraft.execute(() -> {
             if (minecraft.gui.screen() != screen) {
                 return;
             }

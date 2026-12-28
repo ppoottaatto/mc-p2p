@@ -19,8 +19,10 @@ import (
 type ClientConfig struct {
 	// Server is the public endpoint of the home tunnel.
 	Server string
-	// PSK must match the server.
+	// PSK must match the server. Empty means anonymous (no authentication).
 	PSK string
+	// Anonymous connects without a secret; the tunnel must not be -psk-only.
+	Anonymous bool
 	// Punch sends PUNCH datagrams before the handshake to open NAT bindings.
 	Punch bool
 	// HandshakeTimeout bounds the HELLO/ACK exchange.
@@ -45,14 +47,16 @@ type Client struct {
 }
 
 type clientChannel struct {
-	conv   uint32
-	stream *kcp.Stream
-	keys   *proto.Keys
-	nonceC []byte
-	ctrC   atomic.Uint64
-	ready  chan error
-	seen   atomic.Int64
-	closed atomic.Bool
+	conv      uint32
+	anonymous bool
+	acked     bool
+	stream    *kcp.Stream
+	keys      *proto.Keys
+	nonceC    []byte
+	ctrC      atomic.Uint64
+	ready     chan error
+	seen      atomic.Int64
+	closed    atomic.Bool
 }
 
 // NewClient binds a UDP socket.
@@ -109,7 +113,7 @@ func (c *Client) Open(ctx context.Context) (*kcp.Stream, error) {
 	if conv == 0 {
 		conv = 1
 	}
-	ch := &clientChannel{conv: conv, ready: make(chan error, 1), nonceC: proto.Rand(16)}
+	ch := &clientChannel{conv: conv, anonymous: c.cfg.Anonymous || c.cfg.PSK == "", ready: make(chan error, 1), nonceC: proto.Rand(16)}
 	ch.stream = kcp.NewStream(conv, func(b []byte) error { return c.writeData(ch, b) })
 
 	c.mu.Lock()
@@ -174,7 +178,12 @@ func (c *Client) punch(conv uint32) {
 }
 
 func (c *Client) sendHello(ch *clientChannel) error {
-	mac := proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC)
+	var mac []byte
+	if ch.anonymous {
+		mac = make([]byte, 32) // all zero: "no secret to prove"
+	} else {
+		mac = proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC)
+	}
 	buf := proto.AppendHeader(nil, proto.TypeHello, ch.conv, 0)
 	buf = append(buf, ch.nonceC...)
 	buf = append(buf, mac...)
@@ -182,6 +191,12 @@ func (c *Client) sendHello(ch *clientChannel) error {
 }
 
 func (c *Client) writeData(ch *clientChannel, segment []byte) error {
+	if ch.anonymous {
+		buf := make([]byte, 0, proto.HeaderLen+len(segment))
+		buf = proto.AppendHeader(buf, proto.TypeData, ch.conv, 0)
+		buf = append(buf, segment...)
+		return c.writeTo(buf)
+	}
 	if ch.keys == nil {
 		return errors.New("channel not authenticated")
 	}
@@ -226,10 +241,17 @@ func (c *Client) readLoop() {
 			c.mu.Lock()
 			ch := c.channels[pkt.Conv]
 			c.mu.Unlock()
-			if ch == nil || ch.keys == nil {
+			if ch == nil {
 				continue
 			}
 			ch.seen.Store(time.Now().UnixMilli())
+			if ch.anonymous {
+				ch.stream.HandlePacket(pkt.Body)
+				continue
+			}
+			if ch.keys == nil {
+				continue
+			}
 			plain, err := ch.keys.Open(pkt.Body, pkt.Counter, false)
 			if err != nil {
 				continue
@@ -253,19 +275,22 @@ func (c *Client) handleAck(pkt proto.Packet) {
 	c.mu.Lock()
 	ch := c.channels[pkt.Conv]
 	c.mu.Unlock()
-	if ch == nil || ch.keys != nil {
+	if ch == nil || ch.acked {
 		return
 	}
+	ch.acked = true
 	nonceS := pkt.Body[:16]
-	want := proto.AckMAC(c.cfg.PSK, pkt.Conv, ch.nonceC, nonceS)
-	if !hmac.Equal(want, pkt.Body[16:48]) {
-		select {
-		case ch.ready <- errors.New("server failed authentication"):
-		default:
+	if !ch.anonymous {
+		want := proto.AckMAC(c.cfg.PSK, pkt.Conv, ch.nonceC, nonceS)
+		if !hmac.Equal(want, pkt.Body[16:48]) {
+			select {
+			case ch.ready <- errors.New("server failed authentication"):
+			default:
+			}
+			return
 		}
-		return
+		ch.keys = proto.DeriveKeys(c.cfg.PSK, ch.nonceC, nonceS)
 	}
-	ch.keys = proto.DeriveKeys(c.cfg.PSK, ch.nonceC, nonceS)
 	ch.seen.Store(time.Now().UnixMilli())
 	select {
 	case ch.ready <- nil:

@@ -85,10 +85,17 @@ public final class Addresses {
         return parseHostPort(body);
     }
 
-    /** Secret carried by a udp address, or fallback. */
-    public static String udpPsk(String raw, String fallback) {
+    /**
+     * Secret carried by a udp address, or null for an anonymous direct
+     * connection.
+     *
+     * <p>A direct connection needs no secret: the tunnel accepts it unless it
+     * was started with {@code -psk-only}. Naming one with {@code #secret} opts
+     * that address into the authenticated channel instead.</p>
+     */
+    public static String udpSecret(String raw) {
         if (raw == null) {
-            return fallback;
+            return null;
         }
         int hash = raw.indexOf('#');
         if (hash >= 0 && hash + 1 < raw.length()) {
@@ -97,7 +104,7 @@ public final class Addresses {
                 return value;
             }
         }
-        return fallback;
+        return null;
     }
 
     private static String stripSecret(String body) {
