@@ -46,9 +46,8 @@ func main() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 
-	// announce immediately, then once a second
 	publish := func() {
-		if err := transport.Publish("cli", "127.0.0.1:9"); err != nil {
+		if err := transport.Publish("cli", "127.0.0.1:9", ""); err != nil {
 			fmt.Printf("publish: %v\n", err)
 		}
 	}
@@ -58,7 +57,11 @@ func main() {
 		select {
 		case msg := <-transport.Messages():
 			if strings.EqualFold(msg.Role, "srv") {
-				fmt.Printf("RECEIVED %s %s\n", msg.Role, msg.Endpoint)
+				if msg.Endpoint6 != "" {
+					fmt.Printf("RECEIVED %s %s (ipv6 %s)\n", msg.Role, msg.Endpoint, msg.Endpoint6)
+				} else {
+					fmt.Printf("RECEIVED %s %s\n", msg.Role, msg.Endpoint)
+				}
 				return
 			}
 		case <-ticker.C:

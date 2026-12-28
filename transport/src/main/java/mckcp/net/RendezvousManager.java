@@ -30,10 +30,10 @@ public final class RendezvousManager implements AutoCloseable {
     }
 
     /** Publishes on every transport; failures are ignored, at least one wins. */
-    public void publish(String role, String endpoint) {
+    public void publish(String role, String endpoint, String endpoint6) {
         for (Rendezvous transport : transports) {
             try {
-                transport.publish(role, endpoint);
+                transport.publish(role, endpoint, endpoint6);
             } catch (IOException ignored) {
                 // another transport may still deliver
             }

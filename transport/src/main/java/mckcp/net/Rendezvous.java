@@ -40,8 +40,16 @@ public interface Rendezvous extends AutoCloseable {
             "https://ntfy.sh",
     };
 
-    /** One decoded announcement. */
-    record Message(String role, String endpoint, long stamp, String id) {
+    /**
+     * One decoded announcement.
+     *
+     * <p>{@code endpoint} is the NAT mapping of the peer's socket.
+     * {@code endpoint6} is only set when the peer has a public IPv6 address, in
+     * which case the client tries that path first: over IPv6 there is usually
+     * no NAT, so the connection either works directly or after a single round
+     * of punching.</p>
+     */
+    record Message(String role, String endpoint, String endpoint6, long stamp, String id) {
     }
 
     /** Human readable transport name for logs. */
@@ -50,8 +58,8 @@ public interface Rendezvous extends AutoCloseable {
     /** Starts receiving; announcements are pushed into sink. */
     void start(Consumer<Message> sink);
 
-    /** Announces our endpoint. */
-    void publish(String role, String endpoint) throws IOException;
+    /** Announces our endpoints; endpoint6 may be empty. */
+    void publish(String role, String endpoint, String endpoint6) throws IOException;
 
     @Override
     void close();
@@ -104,11 +112,15 @@ public interface Rendezvous extends AutoCloseable {
             return new SecretKeySpec(java.util.Arrays.copyOf(k, 16), "AES");
         }
 
-        public static String encode(SecretKeySpec key, String role, String endpoint) {
+        /**
+         * Payload layout: {@code 2|role|endpoint|stamp|id|endpoint6}. Version 1
+         * (without the trailing IPv6 field) is still decoded for compatibility.
+         */
+        public static String encode(SecretKeySpec key, String role, String endpoint, String endpoint6) {
             byte[] id = new byte[6];
             RANDOM.nextBytes(id);
-            String plain = "1|" + role + "|" + endpoint + "|" + System.currentTimeMillis() + "|"
-                    + HexFormat.of().formatHex(id);
+            String plain = "2|" + role + "|" + endpoint + "|" + System.currentTimeMillis() + "|"
+                    + HexFormat.of().formatHex(id) + "|" + (endpoint6 == null ? "" : endpoint6);
             try {
                 byte[] nonce = new byte[12];
                 RANDOM.nextBytes(nonce);
@@ -145,8 +157,14 @@ public interface Rendezvous extends AutoCloseable {
                 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
                 cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, java.util.Arrays.copyOf(raw, 12)));
                 byte[] plain = cipher.doFinal(raw, 12, raw.length - 12);
-                String[] parts = new String(plain, StandardCharsets.UTF_8).split("\\|");
-                if (parts.length != 5 || !"1".equals(parts[0])) {
+                String[] parts = new String(plain, StandardCharsets.UTF_8).split("\\|", -1);
+                if (parts.length < 5) {
+                    return null;
+                }
+                String endpoint6 = "";
+                if ("2".equals(parts[0]) && parts.length >= 6) {
+                    endpoint6 = parts[5];
+                } else if (!"1".equals(parts[0])) {
                     return null;
                 }
                 long stamp;
@@ -158,7 +176,10 @@ public interface Rendezvous extends AutoCloseable {
                 if (stamp > 0 && System.currentTimeMillis() - stamp > 10 * 60_000L) {
                     return null; // stale announcement from an earlier attempt
                 }
-                return new Message(parts[1], parts[2], stamp, parts[4]);
+                if (parts[2].isEmpty() || !parts[2].contains(":")) {
+                    return null;
+                }
+                return new Message(parts[1], parts[2], endpoint6, stamp, parts[4]);
             } catch (GeneralSecurityException e) {
                 return null;
             }

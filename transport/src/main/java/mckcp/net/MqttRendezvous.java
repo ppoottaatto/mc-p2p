@@ -74,7 +74,7 @@ public final class MqttRendezvous implements Rendezvous {
     }
 
     @Override
-    public void publish(String role, String endpoint) throws IOException {
+    public void publish(String role, String endpoint, String endpoint6) throws IOException {
         // The transport may still be connecting; wait a little instead of
         // dropping the announcement (the caller retries anyway).
         long deadline = System.currentTimeMillis() + 3000;
@@ -89,7 +89,7 @@ public final class MqttRendezvous implements Rendezvous {
         if (!connected) {
             throw new IOException("mqtt: not connected");
         }
-        String payload = Codec.encode(key, role, endpoint);
+        String payload = Codec.encode(key, role, endpoint, endpoint6);
         writePacket(PUBLISH, 0x01, publishPayload(topic + "/" + role, payload.getBytes(StandardCharsets.UTF_8)));
     }
 

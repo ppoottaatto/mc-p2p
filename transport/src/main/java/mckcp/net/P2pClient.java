@@ -4,13 +4,19 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -22,16 +28,19 @@ import mckcp.proto.Proto;
 /**
  * Client side of the mc-p2p tunnel.
  *
- * <p>Responsibilities: discover the local public endpoint with STUN, exchange
- * endpoints over {@link Rendezvous}, punch the NAT towards the home tunnel,
- * authenticate a channel with the shared secret and finally expose that
- * channel as a byte stream. One UDP socket carries every channel (each channel
- * has its own conv), so a Minecraft status ping and the game connection can
- * coexist and reconnecting does not require a new punch.</p>
+ * <p>Responsibilities: discover the local endpoints with STUN and the interface
+ * table, exchange them over {@link Rendezvous}, punch towards the home tunnel,
+ * authenticate a channel with the shared secret and finally expose that channel
+ * as a byte stream. One dual stack UDP socket carries every channel (each
+ * channel has its own conv).</p>
+ *
+ * <p>Both address families are used when available: over IPv6 there is usually
+ * no NAT, so the IPv6 path either works immediately or after a single round of
+ * punching, and it is preferred whenever it answers first.</p>
  */
 public final class P2pClient implements Closeable {
 
-    /** Default shared secret; must match the value the tunnel is started with. */
+    /** Default shared secret, used by the command line tools. */
     public static final String DEFAULT_PSK = "mc-p2p-change-me-please";
 
     private static final int PUNCH_INTERVAL_MS = 100;
@@ -40,9 +49,12 @@ public final class P2pClient implements Closeable {
     private final String psk;
     private final DatagramSocket socket;
     private final Map<Integer, Channel> channels = new ConcurrentHashMap<>();
+    private final List<InetSocketAddress> candidates = new CopyOnWriteArrayList<>();
 
     private volatile InetSocketAddress peer;
+    private volatile boolean peerSettled;
     private volatile InetSocketAddress publicEndpoint;
+    private volatile String publicEndpoint6 = "";
     private volatile boolean running = true;
 
     private final AtomicBoolean punchAcked = new AtomicBoolean();
@@ -57,24 +69,23 @@ public final class P2pClient implements Closeable {
 
     /** A client connected to a known endpoint without STUN or rendezvous. */
     public static P2pClient direct(String psk, InetSocketAddress peer) throws IOException {
-        DatagramSocket socket = new DatagramSocket();
-        socket.setSoTimeout(0);
-        P2pClient client = new P2pClient(psk, socket);
+        P2pClient client = new P2pClient(psk, bindSocket());
         client.peer = peer;
+        client.peerSettled = true;
+        client.candidates.add(peer);
         client.startLoops();
         return client;
     }
 
     /**
-     * Full bring up: STUN, rendezvous, punch. Throws when the peer cannot be
-     * reached, which the caller surfaces as the connection error.
+     * Full bring up: STUN, IPv6 discovery, rendezvous, punch. Throws when the
+     * peer cannot be reached, which the caller surfaces as the connection error.
      */
     public static P2pClient establish(String psk, String[] rendezvousSpecs, long timeoutMs) throws IOException {
-        DatagramSocket socket = new DatagramSocket();
-        socket.setSoTimeout(0);
-        P2pClient client = new P2pClient(psk, socket);
+        P2pClient client = new P2pClient(psk, bindSocket());
 
         client.publicEndpoint = client.discoverPublic();
+        client.publicEndpoint6 = localIPv6Endpoint(client.socket.getLocalPort());
         client.startLoops();
 
         long deadline = System.currentTimeMillis() + timeoutMs;
@@ -82,32 +93,48 @@ public final class P2pClient implements Closeable {
         client.rendezvous.start();
 
         InetSocketAddress server = null;
+        InetSocketAddress server6 = null;
         long lastPublish = 0;
         while (System.currentTimeMillis() < deadline && server == null) {
             if (System.currentTimeMillis() - lastPublish > 4000) {
-                client.rendezvous.publish("cli", endpointOf(client.publicEndpoint));
+                client.rendezvous.publish("cli", endpointOf(client.publicEndpoint), client.publicEndpoint6);
                 lastPublish = System.currentTimeMillis();
             }
             Rendezvous.Message message = client.rendezvous.poll(250);
-            if (message == null) {
-                continue;
-            }
-            if (!"srv".equals(message.role())) {
+            if (message == null || !"srv".equals(message.role())) {
                 continue;
             }
             server = parseEndpoint(message.endpoint());
+            if (message.endpoint6() != null && !message.endpoint6().isBlank()) {
+                server6 = parseEndpoint(message.endpoint6());
+            }
         }
         if (server == null) {
             client.close();
             throw new IOException("no rendezvous answer");
         }
+
+        client.candidates.add(server);
+        if (server6 != null) {
+            client.candidates.add(server6);
+        }
         client.peer = server;
 
-        // Punching is best effort: a lost PUNCH_ACK does not prove the path is
-        // dead (the tunnel punches on its own timer), so the handshake decides.
-        // A failure there is reported by open() as a handshake timeout.
+        // Best effort: a lost PUNCH_ACK does not prove the path is dead (the
+        // tunnel punches on its own timer), so the handshake decides.
         client.punch(deadline);
         return client;
+    }
+
+    /** Binds a dual stack socket when the platform supports it. */
+    private static DatagramSocket bindSocket() throws IOException {
+        try {
+            DatagramSocket dual = new DatagramSocket(null);
+            dual.bind(new InetSocketAddress(InetAddress.getByName("::"), 0));
+            return dual;
+        } catch (IOException e) {
+            return new DatagramSocket();
+        }
     }
 
     /** Local UDP port used for punching and STUN. */
@@ -119,8 +146,18 @@ public final class P2pClient implements Closeable {
         return publicEndpoint;
     }
 
+    /** This host's public IPv6 endpoint, or "" when it has none. */
+    public String publicEndpoint6() {
+        return publicEndpoint6;
+    }
+
     public InetSocketAddress peer() {
         return peer;
+    }
+
+    /** All endpoints the tunnel is known at (IPv4 and, when available, IPv6). */
+    public List<InetSocketAddress> candidates() {
+        return Collections.unmodifiableList(candidates);
     }
 
     private InetSocketAddress discoverPublic() {
@@ -134,19 +171,19 @@ public final class P2pClient implements Closeable {
         return null;
     }
 
-    /** Sends PUNCH until the tunnel answers, which opens both NAT bindings. */
-    private boolean punch(long deadline) throws IOException {
+    /** Sends PUNCH to every known endpoint until one answers. */
+    private boolean punch(long deadline) {
         long end = Math.min(deadline, System.currentTimeMillis() + 5000);
         while (System.currentTimeMillis() < end) {
             if (punchAcked.get()) {
                 return true;
             }
             byte[] token = Proto.randomBytes(8);
-            byte[] packet = Proto.header(Proto.TYPE_PUNCH, 0, 0);
-            byte[] datagram = new byte[packet.length + token.length];
-            System.arraycopy(packet, 0, datagram, 0, packet.length);
-            System.arraycopy(token, 0, datagram, packet.length, token.length);
-            send(datagram);
+            byte[] header = Proto.header(Proto.TYPE_PUNCH, 0, 0);
+            byte[] datagram = new byte[header.length + token.length];
+            System.arraycopy(header, 0, datagram, 0, header.length);
+            System.arraycopy(token, 0, datagram, header.length, token.length);
+            sendAll(datagram);
             try {
                 Thread.sleep(PUNCH_INTERVAL_MS);
             } catch (InterruptedException e) {
@@ -214,7 +251,7 @@ public final class P2pClient implements Closeable {
         System.arraycopy(header, 0, datagram, 0, header.length);
         System.arraycopy(channel.nonceC, 0, datagram, header.length, channel.nonceC.length);
         System.arraycopy(mac, 0, datagram, header.length + channel.nonceC.length, mac.length);
-        send(datagram);
+        sendAll(datagram);
     }
 
     void sendData(Channel channel, byte[] segment) throws IOException {
@@ -227,16 +264,28 @@ public final class P2pClient implements Closeable {
         byte[] datagram = new byte[header.length + sealed.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
         System.arraycopy(sealed, 0, datagram, header.length, sealed.length);
-        send(datagram);
-    }
 
-    private void send(byte[] datagram) throws IOException {
         InetSocketAddress target = peer;
         if (target == null) {
             throw new IOException("peer unknown");
         }
+        sendTo(target, datagram);
+    }
+
+    private void sendTo(InetSocketAddress target, byte[] datagram) throws IOException {
         synchronized (socket) {
             socket.send(new DatagramPacket(datagram, datagram.length, target));
+        }
+    }
+
+    /** Sends to every candidate: used before the path is settled. */
+    private void sendAll(byte[] datagram) {
+        for (InetSocketAddress target : candidates) {
+            try {
+                sendTo(target, datagram);
+            } catch (IOException ignored) {
+                // one family being unreachable must not stop the other
+            }
         }
     }
 
@@ -258,18 +307,8 @@ public final class P2pClient implements Closeable {
             }
             switch (parsed.type()) {
                 case Proto.TYPE_PUNCH_ACK -> punchAcked.set(true);
-                case Proto.TYPE_PUNCH -> {
-                    // the tunnel only pings us when it wants our binding open
-                    byte[] ack = new byte[Proto.HEADER_LEN + 8];
-                    byte[] header = Proto.header(Proto.TYPE_PUNCH_ACK, 0, 0);
-                    System.arraycopy(header, 0, ack, 0, header.length);
-                    try {
-                        send(ack);
-                    } catch (IOException ignored) {
-                        // nothing to recover
-                    }
-                }
-                case Proto.TYPE_HELLO_ACK -> handleAck(parsed);
+                case Proto.TYPE_PUNCH -> replyPunch(packet);
+                case Proto.TYPE_HELLO_ACK -> handleAck(parsed, packet.getAddress(), packet.getPort());
                 case Proto.TYPE_DATA -> handleData(parsed);
                 case Proto.TYPE_BYE -> {
                     Channel channel = channels.get(parsed.conv());
@@ -283,7 +322,18 @@ public final class P2pClient implements Closeable {
         }
     }
 
-    private void handleAck(Proto.Packet packet) {
+    private void replyPunch(DatagramPacket request) {
+        try {
+            byte[] header = Proto.header(Proto.TYPE_PUNCH_ACK, 0, 0);
+            byte[] payload = new byte[header.length + 8];
+            System.arraycopy(header, 0, payload, 0, header.length);
+            sendTo(new InetSocketAddress(request.getAddress(), request.getPort()), payload);
+        } catch (IOException ignored) {
+            // nothing to recover
+        }
+    }
+
+    private void handleAck(Proto.Packet packet, InetAddress from, int fromPort) {
         Channel channel = channels.get(packet.conv());
         if (channel == null || channel.keys != null || packet.bodyLength() < 48) {
             return;
@@ -299,6 +349,12 @@ public final class P2pClient implements Closeable {
             return;
         }
         channel.keys = new Proto.Keys(psk, channel.nonceC, nonceS);
+
+        // The family that answered first is the one the session uses.
+        if (!peerSettled) {
+            peer = new InetSocketAddress(from, fromPort);
+            peerSettled = true;
+        }
         channel.ready.countDown();
     }
 
@@ -346,25 +402,79 @@ public final class P2pClient implements Closeable {
         channels.clear();
     }
 
-    private static String endpointOf(InetSocketAddress address) {
+    static String endpointOf(InetSocketAddress address) {
         if (address == null) {
             return "0.0.0.0:0";
         }
-        return address.getAddress().getHostAddress() + ":" + address.getPort();
+        InetAddress ip = address.getAddress();
+        String host = ip == null ? address.getHostString() : ip.getHostAddress();
+        if (host.indexOf(':') >= 0) {
+            host = "[" + host + "]";
+        }
+        return host + ":" + address.getPort();
     }
 
-    private static InetSocketAddress parseEndpoint(String text) {
-        int colon = text.lastIndexOf(':');
-        if (colon <= 0) {
+    static InetSocketAddress parseEndpoint(String text) {
+        if (text == null) {
+            return null;
+        }
+        String value = text.trim();
+        if (value.isEmpty()) {
             return null;
         }
         try {
-            String host = text.substring(0, colon);
-            int port = Integer.parseInt(text.substring(colon + 1));
+            if (value.startsWith("[")) {
+                int close = value.indexOf(']');
+                if (close < 0 || close + 1 >= value.length() || value.charAt(close + 1) != ':') {
+                    return null;
+                }
+                String host = value.substring(1, close);
+                int port = Integer.parseInt(value.substring(close + 2));
+                return new InetSocketAddress(InetAddress.getByName(host), port);
+            }
+            int colon = value.lastIndexOf(':');
+            if (colon <= 0) {
+                return null;
+            }
+            String host = value.substring(0, colon);
+            int port = Integer.parseInt(value.substring(colon + 1));
             return new InetSocketAddress(InetAddress.getByName(host), port);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** This host's public IPv6 endpoint for the given port, or "". */
+    private static String localIPv6Endpoint(int port) {
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) {
+                    continue;
+                }
+                for (InterfaceAddress address : nif.getInterfaceAddresses()) {
+                    InetAddress ip = address.getAddress();
+                    if (!(ip instanceof Inet6Address) || ip instanceof Inet4Address) {
+                        continue;
+                    }
+                    if (ip.isLoopbackAddress() || ip.isLinkLocalAddress() || ip.isAnyLocalAddress()) {
+                        continue;
+                    }
+                    byte[] raw = ip.getAddress();
+                    if (raw.length != 16 || (raw[0] & 0xe0) != 0x20) {
+                        continue; // not 2000::/3
+                    }
+                    return "[" + ip.getHostAddress() + "]:" + port;
+                }
+            }
+        } catch (Exception ignored) {
+            // no IPv6
+        }
+        return "";
+    }
+
+    /** Utility used by tests. */
+    public static List<String> stunServers() {
+        return new ArrayList<>(List.of(Stun.SERVERS));
     }
 
     /** One channel; owns its KCP state and keys. */
@@ -383,14 +493,4 @@ public final class P2pClient implements Closeable {
             this.stream = new KcpStream(conv, (buf, len) -> client.sendData(this, java.util.Arrays.copyOf(buf, len)));
         }
     }
-
-    /** Utility used by tests. */
-    public static List<String> stunServers() {
-        List<String> list = new ArrayList<>();
-        for (String s : Stun.SERVERS) {
-            list.add(s);
-        }
-        return list;
-    }
-
 }

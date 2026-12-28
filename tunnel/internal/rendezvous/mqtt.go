@@ -214,8 +214,8 @@ func (m *mqttTransport) fresh(id string) bool {
 	return true
 }
 
-func (m *mqttTransport) Publish(role, endpoint string) error {
-	body, err := encodePayload(m.aead, role, endpoint)
+func (m *mqttTransport) Publish(role, endpoint, endpoint6 string) error {
+	body, err := encodePayload(m.aead, role, endpoint, endpoint6)
 	if err != nil {
 		return err
 	}

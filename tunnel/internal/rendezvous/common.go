@@ -13,11 +13,16 @@ import (
 )
 
 // Message is one decoded rendezvous announcement.
+//
+// Endpoint is always present. Endpoint6 is only set when the peer has a public
+// IPv6 address, in which case clients try that path first: over IPv6 there is
+// usually no NAT at all, so a direct connection works without punching.
 type Message struct {
-	Role     string
-	Endpoint string
-	Stamp    int64
-	ID       string
+	Role      string
+	Endpoint  string
+	Endpoint6 string
+	Stamp     int64
+	ID        string
 }
 
 // Transport is one rendezvous channel. Several can run at once; the tunnel
@@ -28,8 +33,8 @@ type Transport interface {
 	Name() string
 	// Start begins receiving in the background.
 	Start()
-	// Publish announces role and endpoint on the channel.
-	Publish(role, endpoint string) error
+	// Publish announces the endpoints on the channel. endpoint6 may be empty.
+	Publish(role, endpoint, endpoint6 string) error
 	// Messages yields announcements from the peer.
 	Messages() <-chan Message
 	// Close releases resources.
@@ -56,12 +61,19 @@ func keyFor(psk string) cipher.AEAD {
 	return aead
 }
 
-func encodePayload(aead cipher.AEAD, role, endpoint string) (string, error) {
+// Payload versions:
+//
+//	1|role|endpoint|stamp|id
+//	2|role|endpoint|stamp|id|endpoint6
+const payloadVersion = "2"
+
+func encodePayload(aead cipher.AEAD, role, endpoint, endpoint6 string) (string, error) {
 	id := make([]byte, 6)
 	if _, err := rand.Read(id); err != nil {
 		return "", err
 	}
-	plain := fmt.Sprintf("1|%s|%s|%d|%s", role, endpoint, time.Now().UnixMilli(), hex.EncodeToString(id))
+	plain := fmt.Sprintf("%s|%s|%s|%d|%s|%s",
+		payloadVersion, role, endpoint, time.Now().UnixMilli(), hex.EncodeToString(id), endpoint6)
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
@@ -84,13 +96,22 @@ func decodePayload(aead cipher.AEAD, text string) (Message, bool) {
 		return Message{}, false
 	}
 	fields := strings.Split(string(plain), "|")
-	if len(fields) != 5 || fields[0] != "1" {
+
+	msg := Message{}
+	switch {
+	case len(fields) >= 5 && fields[0] == "1":
+		msg.Role, msg.Endpoint = fields[1], fields[2]
+		fmt.Sscanf(fields[3], "%d", &msg.Stamp)
+		msg.ID = fields[4]
+	case len(fields) >= 6 && fields[0] == "2":
+		msg.Role, msg.Endpoint = fields[1], fields[2]
+		fmt.Sscanf(fields[3], "%d", &msg.Stamp)
+		msg.ID = fields[4]
+		msg.Endpoint6 = fields[5]
+	default:
 		return Message{}, false
 	}
-	msg := Message{Role: fields[1], Endpoint: fields[2], ID: fields[4]}
-	if _, err := fmt.Sscanf(fields[3], "%d", &msg.Stamp); err != nil {
-		msg.Stamp = 0
-	}
+
 	if msg.Endpoint == "" || !strings.Contains(msg.Endpoint, ":") {
 		return Message{}, false
 	}

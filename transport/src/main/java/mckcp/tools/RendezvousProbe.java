@@ -29,7 +29,7 @@ public final class RendezvousProbe {
         Thread.sleep(1000);
 
         for (int attempt = 0; attempt < 20; attempt++) {
-            manager.publish("cli", "127.0.0.1:9");
+            manager.publish("cli", "127.0.0.1:9", "");
             long deadline = System.currentTimeMillis() + 1000;
             while (System.currentTimeMillis() < deadline) {
                 Rendezvous.Message message = manager.poll(250);

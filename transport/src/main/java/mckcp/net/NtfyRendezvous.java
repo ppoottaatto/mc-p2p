@@ -55,8 +55,8 @@ public final class NtfyRendezvous implements Rendezvous {
     }
 
     @Override
-    public void publish(String role, String endpoint) throws IOException {
-        String body = Codec.encode(key, role, endpoint);
+    public void publish(String role, String endpoint, String endpoint6) throws IOException {
+        String body = Codec.encode(key, role, endpoint, endpoint6);
         HttpRequest request = HttpRequest.newBuilder(URI.create(base + "/" + topic))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "text/plain")

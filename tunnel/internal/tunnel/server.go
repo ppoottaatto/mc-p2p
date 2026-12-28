@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/kcp"
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/netutil"
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/proto"
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/rendezvous"
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/stun"
@@ -62,7 +63,8 @@ type Server struct {
 	tmu     sync.Mutex
 	targets map[string]time.Time
 
-	public atomic.Value // string, the STUN discovered endpoint
+	public   atomic.Value // string, the STUN discovered IPv4 endpoint
+	publicV6 atomic.Value // string, the advertised IPv6 endpoint (may be empty)
 
 	transports []rendezvous.Transport
 
@@ -139,6 +141,50 @@ func (s *Server) PublicEndpoint() string {
 	return ""
 }
 
+// PublicEndpoint6 returns the advertised IPv6 endpoint, or "" when this host
+// has no reachable public IPv6.
+func (s *Server) PublicEndpoint6() string {
+	if v, ok := s.publicV6.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+// ipv6Endpoint formats this host's global IPv6 with the tunnel's listening
+// port. It is only advertised when the socket is bound to the wildcard, which
+// is what makes it reachable over IPv6 as well as IPv4.
+func (s *Server) ipv6Endpoint() string {
+	local := s.LocalAddr()
+	if local == nil || !local.IP.IsUnspecified() {
+		return ""
+	}
+	ip := netutil.GlobalIPv6()
+	if ip == nil {
+		return ""
+	}
+	return netutil.EndpointOf(ip, local.Port)
+}
+
+// refreshIPv6 recomputes the advertised IPv6 endpoint: the prefix or the
+// privacy extension can rotate at any time, just like the IPv4 address.
+func (s *Server) refreshIPv6() {
+	endpoint := s.ipv6Endpoint()
+	old := s.PublicEndpoint6()
+	if endpoint == old {
+		return
+	}
+	s.publicV6.Store(endpoint)
+	switch {
+	case old == "":
+		s.log.Printf("public ipv6 endpoint: %s", redact(endpoint))
+	case endpoint == "":
+		s.log.Printf("public ipv6 endpoint withdrawn (was %s)", redact(old))
+	default:
+		s.log.Printf("public ipv6 endpoint changed: %s -> %s", redact(old), redact(endpoint))
+	}
+	s.republish()
+}
+
 // Run blocks until the server is closed.
 func (s *Server) Run() error {
 	conn, err := net.ListenUDP("udp", mustAddr(s.cfg.Listen))
@@ -151,6 +197,7 @@ func (s *Server) Run() error {
 
 	s.discover()
 	s.startRendezvous()
+	s.refreshIPv6()
 	if s.cfg.Peer != "" {
 		s.AddPunchTarget(s.cfg.Peer)
 	}
@@ -228,9 +275,6 @@ func (s *Server) discover() {
 // restarting the tunnel. The probe runs through the read loop, so it never
 // steals a packet from an active session.
 func (s *Server) refreshLoop() {
-	if len(s.cfg.STUN) == 0 {
-		return
-	}
 	ticker := time.NewTicker(s.cfg.RefreshInterval)
 	defer ticker.Stop()
 	for {
@@ -238,7 +282,10 @@ func (s *Server) refreshLoop() {
 		case <-s.stop:
 			return
 		case <-ticker.C:
-			s.refresh()
+			if len(s.cfg.STUN) > 0 {
+				s.refresh()
+			}
+			s.refreshIPv6()
 		}
 	}
 }
@@ -316,8 +363,9 @@ func (s *Server) republish() {
 	if ep == "" {
 		return
 	}
+	ep6 := s.PublicEndpoint6()
 	for _, transport := range s.transports {
-		if err := transport.Publish("srv", ep); err != nil {
+		if err := transport.Publish("srv", ep, ep6); err != nil {
 			s.logf("republish on %s failed: %v", transport.Name(), err)
 		}
 	}
@@ -355,8 +403,11 @@ func (s *Server) serveRendezvous(transport rendezvous.Transport) {
 		}
 		s.logf("connect request from %s via %s", redact(msg.Endpoint), transport.Name())
 		s.AddPunchTarget(msg.Endpoint)
+		if msg.Endpoint6 != "" {
+			s.AddPunchTarget(msg.Endpoint6)
+		}
 		if ep := s.PublicEndpoint(); ep != "" {
-			if err := transport.Publish("srv", ep); err != nil {
+			if err := transport.Publish("srv", ep, s.PublicEndpoint6()); err != nil {
 				s.logf("rendezvous publish failed: %v", err)
 			}
 		}

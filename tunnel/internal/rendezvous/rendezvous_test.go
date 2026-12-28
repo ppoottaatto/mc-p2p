@@ -3,8 +3,11 @@ package rendezvous
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
+	"strconv"
 	"testing"
+	"time"
 )
 
 func TestVarLenEncoding(t *testing.T) {
@@ -65,7 +68,7 @@ func TestReadPublishPacket(t *testing.T) {
 
 func TestPayloadCodecRoundTrip(t *testing.T) {
 	aead := keyFor("unit-test")
-	encoded, err := encodePayload(aead, "cli", "1.2.3.4:5678")
+	encoded, err := encodePayload(aead, "cli", "1.2.3.4:5678", "[2408::1]:26000")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,13 +76,34 @@ func TestPayloadCodecRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("payload did not decode")
 	}
-	if msg.Role != "cli" || msg.Endpoint != "1.2.3.4:5678" {
+	if msg.Role != "cli" || msg.Endpoint != "1.2.3.4:5678" || msg.Endpoint6 != "[2408::1]:26000" {
 		t.Fatalf("unexpected message %+v", msg)
+	}
+	if msg.ID == "" || msg.Stamp == 0 {
+		t.Fatalf("missing metadata %+v", msg)
 	}
 
 	// a different secret must not decode
 	other := keyFor("other-test")
 	if _, ok := decodePayload(other, encoded); ok {
 		t.Fatal("payload decoded with the wrong key")
+	}
+}
+
+// TestDecodeVersion1Payload keeps older announcements readable: version 2 only
+// added the trailing IPv6 field.
+func TestDecodeVersion1Payload(t *testing.T) {
+	aead := keyFor("unit-test")
+	plain := "1|srv|203.0.113.7:26000|" + strconv.FormatInt(time.Now().UnixMilli(), 10) + "|abcdef"
+	nonce := make([]byte, aead.NonceSize())
+	sealed := aead.Seal(nil, nonce, []byte(plain), nil)
+	encoded := base64.RawURLEncoding.EncodeToString(append(nonce, sealed...))
+
+	msg, ok := decodePayload(aead, encoded)
+	if !ok {
+		t.Fatal("version 1 payload did not decode")
+	}
+	if msg.Endpoint != "203.0.113.7:26000" || msg.Endpoint6 != "" {
+		t.Fatalf("unexpected message %+v", msg)
 	}
 }

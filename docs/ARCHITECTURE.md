@@ -88,7 +88,7 @@ Minecraft 客户端
 | `mckcp.net.MqttRendezvous` | MQTT 3.1.1 传输（retained 消息） |
 | `mckcp.net.NtfyRendezvous` | ntfy 传输（HTTP 发布/订阅） |
 | `mckcp.net.RendezvousManager` | 并行跑多个传输，汇总到一个队列 |
-| `mckcp.net.P2pClient` | 打洞、握手、通道管理、收包循环、5 ms 定时器 |
+| `mckcp.net.P2pClient` | 双栈 UDP socket、多候选地址打洞、握手、通道管理、收包循环、5 ms 定时器 |
 | `mckcp.net.LoopbackBridge` | 回环 TCP 监听 ↔ KCP 通道 |
 
 没有第三方依赖，也不引用任何 Minecraft 类，所以可以在 CI 里单独跑单元测试和互通测试。
@@ -159,3 +159,7 @@ STUN 只能返回「本机在公网上呈现的地址」。端口受限锥形 NA
 这一层是**可插拔**的（`tunnel/internal/rendezvous`、`transport/.../net/Rendezvous.java`）：
 默认并行使用两个公共 MQTT broker 和 ntfy.sh，任一可达即可；也可以自建 mosquitto/ntfy，
 或者用静态对端模式完全关掉。取舍与实测见 `docs/RENDEZVOUS.md`。
+
+载荷带版本号，当前是 `2|role|endpoint|stamp|id|endpoint6`：末尾是可选的 IPv6 端点，
+旧版 5 字段载荷仍能解析。IPv6 端点由网卡枚举得到（不需要 STUN），
+但同样要经过 rendezvous 交换——对方并不知道你的地址。

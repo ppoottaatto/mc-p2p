@@ -1,4 +1,5 @@
-// Command mkcheck tells you whether hole punching can work from this network.
+// Command mkcheck tells you whether hole punching can work from this network,
+// and whether a direct IPv6 path exists.
 //
 // It asks two different STUN servers for the mapping of the *same* local UDP
 // socket and compares the answers. That comparison measures the property that
@@ -9,8 +10,9 @@
 //	symmetric     every destination gets a different external port
 //	              -> punching cannot work, no matter how many STUN servers
 //
-// It also reports whether you are behind NAT at all and whether the first hop
-// looks like carrier grade NAT.
+// It also reports whether you are behind NAT at all, whether the first hop
+// looks like carrier grade NAT, and whether this host has a public IPv6
+// address (which needs no punching at all).
 package main
 
 import (
@@ -21,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ppoottaatto/mc-p2p/tunnel/internal/netutil"
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/stun"
 )
 
@@ -115,6 +118,14 @@ func main() {
 		fmt.Println("carrier grade NAT : not detected from the first hop")
 	}
 	fmt.Printf("public endpoint   : %s\n", a)
+
+	if ip6 := netutil.GlobalIPv6(); ip6 != nil {
+		fmt.Printf("public ipv6       : %s\n", ip6)
+		fmt.Println("                    IPv6 has no NAT: clients try it first and punch only if the")
+		fmt.Println("                    router firewall filters inbound packets")
+	} else {
+		fmt.Println("public ipv6       : none (IPv4 punching only)")
+	}
 }
 
 func split(s string) []string {
