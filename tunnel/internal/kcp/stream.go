@@ -62,7 +62,7 @@ func NewStream(conv uint32, write func([]byte) error) *Stream {
 	})
 	s.kcp.NoDelay(1, 5, 2, 1)
 	s.kcp.WndSize(512, 512)
-	s.kcp.SetMtu(1400)
+	s.kcp.SetMtu(mtuDefault)
 	s.kcp.SetMinRTO(25)
 	return s
 }
@@ -213,6 +213,13 @@ func (s *Stream) IdleFor() time.Duration {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return time.Since(s.lastRecv)
+}
+
+// Dead reports whether the channel gave up waiting for the peer.\nfunc (s *Stream) Dead() bool {\n\ts.mu.Lock()\n\tdefer s.mu.Unlock()\n\treturn s.kcp.Dead()\n}\n\n// Dead reports whether the channel gave up waiting for the peer.
+func (s *Stream) Dead() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.kcp.Dead()
 }
 
 // Pending reports unacknowledged segments, for diagnostics.

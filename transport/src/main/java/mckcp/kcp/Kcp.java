@@ -27,7 +27,12 @@ public final class Kcp {
 
     static final int RTO_DEF = 200;
     static final int RTO_MAX = 60000;
-    static final int MAX_XMIT = 24;
+
+    /** No progress at all for this long means the path is gone. */
+    static final int DEAD_AFTER = 20_000;
+
+    /** Fits the 1280 byte IPv6 minimum MTU including both headers. */
+    public static final int DEFAULT_MTU = 1200;
 
     /** Receives encoded segments; the buffer is only valid during the call. */
     public interface Output {
@@ -103,6 +108,8 @@ public final class Kcp {
     private boolean nocwnd;
     private int minrto = 25;
     private int rto = RTO_DEF;
+    /** When sndUna last advanced; only a total stall kills the channel. */
+    private int lastProgress;
 
     private int rxSrtt;
     private int rxRttVar;
@@ -116,7 +123,7 @@ public final class Kcp {
     public Kcp(int conv, Output output) {
         this.conv = conv;
         this.output = output;
-        setMtu(1400);
+        setMtu(DEFAULT_MTU);
     }
 
     public int conv() {
@@ -412,26 +419,31 @@ public final class Kcp {
             if (una - sndUna > 0 && una - sndNxt <= 0) {
                 sndUna = una;
             }
-            if (wnd > 0) {
-                rmtWnd = wnd;
-            }
+            // A zero window legitimately means "stop until I drain"; ignoring
+            // it overruns the receiver and makes it drop segments.
+            rmtWnd = wnd;
 
             switch (cmd) {
                 case CMD_PUSH: {
-                    if (sn - rcvNxt >= 0 && sn - rcvNxt < rcvWnd) {
-                        Segment seg = new Segment();
-                        seg.conv = packetConv;
-                        seg.cmd = cmd;
-                        seg.frg = frg;
-                        seg.wnd = wnd;
-                        seg.ts = ts;
-                        seg.sn = sn;
-                        seg.una = una;
-                        seg.data = new byte[len];
-                        System.arraycopy(data, payloadOffset, seg.data, 0, len);
-                        parseData(seg);
+                    // Only acknowledge what fits in the receive window: a
+                    // dropped segment must not be acknowledged, otherwise the
+                    // sender frees it and the stream keeps a hole forever.
+                    if (sn - (rcvNxt + rcvWnd) < 0) {
+                        ackList.add(new Ack(sn, ts));
+                        if (sn - rcvNxt >= 0) {
+                            Segment seg = new Segment();
+                            seg.conv = packetConv;
+                            seg.cmd = cmd;
+                            seg.frg = frg;
+                            seg.wnd = wnd;
+                            seg.ts = ts;
+                            seg.sn = sn;
+                            seg.una = una;
+                            seg.data = new byte[len];
+                            System.arraycopy(data, payloadOffset, seg.data, 0, len);
+                            parseData(seg);
+                        }
                     }
-                    ackList.add(new Ack(sn, ts));
                     break;
                 }
                 case CMD_ACK: {
@@ -453,6 +465,7 @@ public final class Kcp {
 
         if (sndUna - prevUna > 0) {
             parseUna(sndUna);
+            lastProgress = tsNow;
         }
         moveRcvBuf();
 
@@ -483,6 +496,12 @@ public final class Kcp {
             return;
         }
         int now = tsNow;
+        if (lastProgress == 0) {
+            lastProgress = now;
+        }
+        if (!sndBuf.isEmpty() && now - lastProgress > DEAD_AFTER) {
+            dead = true;
+        }
         Segment base = new Segment();
         base.conv = conv;
         base.cmd = CMD_ACK;
@@ -548,9 +567,6 @@ public final class Kcp {
             } else if (now - s.resendts >= 0) {
                 needsend = true;
                 s.xmit++;
-                if (s.xmit >= MAX_XMIT) {
-                    dead = true;
-                }
                 if (s.rto < RTO_MAX / 2) {
                     s.rto += s.rto / 2;
                 } else {

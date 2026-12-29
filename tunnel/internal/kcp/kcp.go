@@ -32,9 +32,19 @@ const (
 	rtoDef = 200
 	rtoMax = 60000
 
-	// maxXmit is the number of transmissions after which a segment is
-	// considered permanently lost and the channel is declared dead.
-	maxXmit = 24
+	// deadAfter is how long a channel may make no progress at all before it is
+	// declared dead. A real path can lose a burst and stall acknowledgements
+	// for a while; killing the session (which drops the player) is worse than
+	// waiting, so this is measured in seconds, not in retransmissions.
+	deadAfter = 20_000
+
+	// mtuDefault leaves room for the 16 byte outer header and the 16 byte GCM
+	// tag inside the 1280 byte minimum IPv6 MTU, so a packet can never be
+	// silently dropped for being too large. That costs a few percent more
+	// packets and keeps connections alive on paths with a reduced MTU (PPPoE,
+	// UDP tunnels, mobile links), where the symptom is exactly "handshake works,
+	// then everything stalls the moment real data flows".
+	mtuDefault = 1200
 )
 
 // Segment is a single KCP segment. Segments are stored by value; data is
@@ -89,6 +99,9 @@ type KCP struct {
 	nocwnd     bool
 	minrto     uint32
 	rto        uint32
+	// lastProgress is when sndUna last moved; only a channel that makes no
+	// progress for deadAfter is declared dead.
+	lastProgress uint32
 
 	rxSmRtt  int32
 	rxRttVar int32
@@ -119,7 +132,7 @@ func NewKCP(conv uint32, output func([]byte)) *KCP {
 		probeWait:  rtoDef,
 		output:     output,
 	}
-	k.SetMtu(1400)
+	k.SetMtu(mtuDefault)
 	k.acklist = make([]ackItem, 0, 64)
 	return k
 }
@@ -420,18 +433,24 @@ func (k *KCP) Input(data []byte, ackNoDelay bool) int {
 		if int32(una-k.sndUna) > 0 && int32(una-k.sndNxt) <= 0 {
 			k.sndUna = una
 		}
-		if wnd > 0 {
-			k.rmtWnd = int(wnd)
-		}
+		// The peer's advertised window may legitimately be zero, which means
+		// "stop sending until I drain". Ignoring that overruns the receiver and
+		// makes it drop segments.
+		k.rmtWnd = int(wnd)
 
 		switch cmd {
 		case cmdPush:
-			if int32(sn-k.rcvNxt) >= 0 && int32(sn-k.rcvNxt) < int32(k.rcvWnd) {
-				buf := make([]byte, len(payload))
-				copy(buf, payload)
-				k.parseData(Segment{conv: conv, cmd: cmd, frg: frg, wnd: wnd, ts: ts, sn: sn, una: una, data: buf})
+			// Only acknowledge what actually fits in the receive window: a
+			// segment we drop must NOT be acknowledged, or the sender removes
+			// it from its buffer and the stream keeps a hole forever.
+			if int32(sn-(k.rcvNxt+uint32(k.rcvWnd))) < 0 {
+				k.ackPush(sn, ts)
+				if int32(sn-k.rcvNxt) >= 0 {
+					buf := make([]byte, len(payload))
+					copy(buf, payload)
+					k.parseData(Segment{conv: conv, cmd: cmd, frg: frg, wnd: wnd, ts: ts, sn: sn, una: una, data: buf})
+				}
 			}
-			k.ackPush(sn, ts)
 		case cmdAck:
 			k.parseAck(sn)
 			k.parseFastack(sn)
@@ -444,6 +463,7 @@ func (k *KCP) Input(data []byte, ackNoDelay bool) int {
 
 	if int32(k.sndUna-prevUna) > 0 {
 		k.parseUna(k.sndUna)
+		k.lastProgress = k.tsNow
 	}
 	k.moveRcvBuf()
 
@@ -482,6 +502,12 @@ func (k *KCP) Flush() {
 
 func (k *KCP) flush() {
 	now := k.tsNow
+	if k.lastProgress == 0 {
+		k.lastProgress = now
+	}
+	if len(k.sndBuf) > 0 && int32(now-k.lastProgress) > deadAfter {
+		k.dead = true
+	}
 	var seg Segment
 	seg.conv = k.conv
 	seg.cmd = cmdAck
@@ -551,9 +577,6 @@ func (k *KCP) flush() {
 		} else if int32(now-s.resendts) >= 0 {
 			needsend = true
 			s.xmit++
-			if s.xmit >= maxXmit {
-				k.dead = true
-			}
 			if s.rto < rtoMax/2 {
 				s.rto += s.rto / 2
 			} else {

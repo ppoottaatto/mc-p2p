@@ -26,6 +26,7 @@ public final class LoopbackBridge implements Closeable {
     private final ServerSocket listener;
     private final Thread acceptor;
     private final long channelTimeoutMs;
+    private final java.util.function.Consumer<Throwable> errorReporter;
 
     /**
      * Consecutive channel failures. When the home address changes (dynamic
@@ -41,8 +42,19 @@ public final class LoopbackBridge implements Closeable {
     private volatile boolean running = true;
 
     public LoopbackBridge(P2pClient client, long channelTimeoutMs) throws IOException {
+        this(client, channelTimeoutMs, error -> {
+        });
+    }
+
+    /**
+     * @param errorReporter receives every channel failure, so the caller can log
+     *                      why a connection dropped instead of silently closing
+     */
+    public LoopbackBridge(P2pClient client, long channelTimeoutMs,
+                          java.util.function.Consumer<Throwable> errorReporter) throws IOException {
         this.client = client;
         this.channelTimeoutMs = channelTimeoutMs;
+        this.errorReporter = errorReporter;
         this.listener = new ServerSocket(0, 64, InetAddress.getLoopbackAddress());
         this.acceptor = new Thread(this::acceptLoop, "mc-p2p-bridge");
         this.acceptor.setDaemon(true);
@@ -96,6 +108,7 @@ public final class LoopbackBridge implements Closeable {
             pump(socket, stream);
         } catch (IOException e) {
             failures.incrementAndGet();
+            errorReporter.accept(e);
             try {
                 socket.close();
             } catch (IOException ignored) {

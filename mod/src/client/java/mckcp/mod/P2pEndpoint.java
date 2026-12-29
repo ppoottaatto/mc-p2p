@@ -6,6 +6,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -19,7 +21,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Owns the P2P connection to the home server.
+ * Owns the P2P connections to the servers the player has entries for.
  *
  * <p>Two address forms reach the tunnel, both handled by {@link Addresses}:</p>
  *
@@ -27,10 +29,13 @@ import org.slf4j.LoggerFactory;
  *   <li>{@code p2p:<secret>} - discover the peer through the rendezvous and
  *       punch; this is what the generated server entry uses.</li>
  *   <li>{@code udp:host:port[#secret]} - connect straight to a known endpoint,
- *       no rendezvous. Punching is still attempted in the background, because
- *       the tunnel answers PUNCH from anybody and that reply is what opens its
- *       NAT.</li>
+ *       no rendezvous and no punching.</li>
  * </ul>
+ *
+ * <p>Every distinct endpoint keeps its own bridge (one loopback listener and one
+ * UDP socket), so the server list can ping all of them instead of only the one
+ * that was joined last. Creating a direct bridge is cheap - it only binds
+ * sockets, the channel handshake happens per game connection.</p>
  *
  * <p>The home address is never stored in the mod, never printed and never shown
  * in the UI: in rendezvous mode it is only exchanged in encrypted form and then
@@ -70,9 +75,8 @@ public final class P2pEndpoint {
         return thread;
     });
 
-    private static LoopbackBridge bridge;
-    private static String bridgePsk;
-    private static InetSocketAddress bridgePeer;
+    /** key -> bridge; keys are "p2p|secret" or "udp|host:port|secret". */
+    private static final Map<String, LoopbackBridge> BRIDGES = new LinkedHashMap<>();
 
     private static volatile String jarSecret;
     private static volatile boolean jarSecretLoaded;
@@ -158,37 +162,65 @@ public final class P2pEndpoint {
         return Addresses.udpTarget(raw);
     }
 
-    /** The bridge, if one is up for this secret; used by the server list pinger. */
-    public static LoopbackBridge readyFor(String psk) {
-        synchronized (LOCK) {
-            if (bridge != null && bridge.isOpen() && bridgePeer == null && java.util.Objects.equals(psk, bridgePsk)) {
-                return bridge;
-            }
+    private static String directKey(InetSocketAddress peer, String secret) {
+        return "udp|" + Addresses.format(peer) + "|" + (secret == null ? "" : secret);
+    }
+
+    private static String rendezvousKey(String secret) {
+        return "p2p|" + secret;
+    }
+
+    /** The live bridge for a key, or null. Caller holds LOCK. */
+    private static LoopbackBridge liveLocked(String key) {
+        LoopbackBridge existing = BRIDGES.get(key);
+        if (existing == null) {
+            return null;
+        }
+        if (existing.isOpen()) {
+            return existing;
+        }
+        BRIDGES.remove(key);
+        existing.close();
+        return null;
+    }
+
+    /**
+     * Gets or creates the bridge for a direct endpoint. Caller holds LOCK.
+     *
+     * <p>Only sockets are bound here, so this is safe to call from the render
+     * thread while the server list is being pinged.</p>
+     */
+    private static LoopbackBridge directBridgeLocked(InetSocketAddress peer, String secret) {
+        String key = directKey(peer, secret);
+        LoopbackBridge existing = liveLocked(key);
+        if (existing != null) {
+            return existing;
+        }
+        try {
+            P2pClient client = P2pClient.direct(secret, peer);
+            LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
+            BRIDGES.put(key, created);
+            return created;
+        } catch (IOException e) {
+            LOG.warn("[mc-p2p] cannot open a direct bridge: {}", e.getMessage());
             return null;
         }
     }
 
-    /** The bridge, if one is up for this direct endpoint. */
-    public static LoopbackBridge readyForDirect(InetSocketAddress peer, String secret) {
-        synchronized (LOCK) {
-            if (bridge != null && bridge.isOpen() && peer != null && peer.equals(bridgePeer)
-                    && java.util.Objects.equals(secret, bridgePsk)) {
-                return bridge;
-            }
-            return null;
-        }
-    }
-
-    /** Port the pinger should use, or one that is guaranteed to be closed. */
+    /** Port the pinger should use for a rendezvous entry, or one that is closed. */
     public static int portFor(String psk) {
-        LoopbackBridge ready = readyFor(psk);
-        return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
+        synchronized (LOCK) {
+            LoopbackBridge ready = liveLocked(rendezvousKey(psk));
+            return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
+        }
     }
 
-    /** Port the pinger should use for a direct endpoint. */
+    /** Port the pinger should use for a direct entry; creates the bridge if needed. */
     public static int directPort(InetSocketAddress peer, String secret) {
-        LoopbackBridge ready = readyForDirect(peer, secret);
-        return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
+        synchronized (LOCK) {
+            LoopbackBridge ready = directBridgeLocked(peer, secret);
+            return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
+        }
     }
 
     /** Brings the rendezvous tunnel up for psk, reusing an existing bridge. */
@@ -198,18 +230,24 @@ public final class P2pEndpoint {
             return CompletableFuture.failedFuture(
                     new IOException("no shared secret: set one in " + SECRET_RESOURCE + " inside the jar"));
         }
+        String key = rendezvousKey(secret);
+        synchronized (LOCK) {
+            LoopbackBridge existing = liveLocked(key);
+            if (existing != null) {
+                return CompletableFuture.completedFuture(existing);
+            }
+        }
         return CompletableFuture.supplyAsync(() -> {
             synchronized (LOCK) {
-                if (bridge != null && bridge.isOpen() && bridgePeer == null && secret.equals(bridgePsk)) {
-                    return bridge;
+                LoopbackBridge existing = liveLocked(key);
+                if (existing != null) {
+                    return existing;
                 }
-                closeLocked();
                 try {
                     P2pClient client = P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
-                    bridge = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS);
-                    bridgePsk = secret;
-                    bridgePeer = null;
-                    return bridge;
+                    LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
+                    BRIDGES.put(key, created);
+                    return created;
                 } catch (IOException e) {
                     throw new CompletionException(e);
                 }
@@ -224,39 +262,34 @@ public final class P2pEndpoint {
      *               is what a plain {@code udp:host:port} asks for)
      */
     public static CompletableFuture<LoopbackBridge> establishDirect(InetSocketAddress peer, String secret) {
-        return CompletableFuture.supplyAsync(() -> {
-            synchronized (LOCK) {
-                if (bridge != null && bridge.isOpen() && peer != null && peer.equals(bridgePeer)
-                        && java.util.Objects.equals(secret, bridgePsk)) {
-                    return bridge;
-                }
-                closeLocked();
-                try {
-                    P2pClient client = P2pClient.direct(secret, peer);
-                    bridge = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS);
-                    bridgePsk = secret;
-                    bridgePeer = peer;
-                    return bridge;
-                } catch (IOException e) {
-                    throw new CompletionException(e);
-                }
+        if (peer == null) {
+            return CompletableFuture.failedFuture(new IOException("invalid address"));
+        }
+        synchronized (LOCK) {
+            LoopbackBridge created = directBridgeLocked(peer, secret);
+            if (created == null) {
+                return CompletableFuture.failedFuture(new IOException("cannot open a direct bridge"));
             }
-        }, EXECUTOR);
+            return CompletableFuture.completedFuture(created);
+        }
     }
 
-    private static void closeLocked() {
-        if (bridge != null) {
-            bridge.close();
-            bridge = null;
-            bridgePsk = null;
-            bridgePeer = null;
+    /** Logs why a channel stopped, so a dropped game connection is explainable. */
+    private static void logFailure(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) {
+            cause = cause.getCause();
         }
+        LOG.warn("[mc-p2p] channel closed: {}: {}", cause.getClass().getSimpleName(), cause.getMessage());
     }
 
     /** Closes everything; used when the game shuts down. */
     public static void shutdown() {
         synchronized (LOCK) {
-            closeLocked();
+            for (LoopbackBridge bridge : BRIDGES.values()) {
+                bridge.close();
+            }
+            BRIDGES.clear();
         }
         EXECUTOR.shutdownNow();
     }

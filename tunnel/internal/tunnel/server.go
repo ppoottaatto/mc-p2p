@@ -785,7 +785,7 @@ func (sess *session) finish() {
 	if addr := sess.addr.Load(); addr != nil {
 		sess.srv.writeTo(addr, bye)
 	}
-	sess.srv.logf("channel %08x closed", sess.conv)
+	sess.srv.logf("channel %08x closed (dead=%v pending=%d)", sess.conv, sess.stream.Dead(), sess.stream.Pending())
 	sess.srv.drop(sess)
 }
 

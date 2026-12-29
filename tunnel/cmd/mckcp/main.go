@@ -7,6 +7,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -29,10 +30,20 @@ func main() {
 		idle       = flag.Duration("idle", 90*time.Second, "close sessions idle for this long")
 		checkPsk   = flag.Bool("check-psk", false, "only check whether the secret is already used by another server, then exit")
 		refresh    = flag.Duration("refresh", 45*time.Second, "re-check the public endpoint this often (dynamic IP / CGNAT / IPv6 rotation)")
+		logPath    = flag.String("log", "", "append the log to this file as well (useful when running headless)")
 	)
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "mckcp ", log.LstdFlags|log.Lmicroseconds)
+
+	if *logPath != "" {
+		file, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			logger.Fatalf("cannot open %s: %v", *logPath, err)
+		}
+		defer file.Close()
+		logger.SetOutput(io.MultiWriter(os.Stdout, file))
+	}
 
 	if *checkPsk {
 		os.Exit(runCheck(*psk, splitList(*rendezvous), 6*time.Second, logger))
