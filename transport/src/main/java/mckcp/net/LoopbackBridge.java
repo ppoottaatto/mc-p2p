@@ -80,6 +80,11 @@ public final class LoopbackBridge implements Closeable {
         return listener.getLocalPort();
     }
 
+    /** Completes a lazily created client setup; no-op when already ready. */
+    public void ensureReady() throws IOException {
+        client.ensureEstablished();
+    }
+
     /** A "host:port" string, always 127.0.0.1 so no real address is exposed. */
     public String address() {
         return "127.0.0.1:" + port();

@@ -63,6 +63,8 @@ public final class P2pClient implements Closeable {
     private Thread receiver;
     private Thread ticker;
     private RendezvousManager rendezvous;
+    private volatile String[] lazySpecs;
+    private volatile long lazyTimeout;
 
     private P2pClient(String psk, DatagramSocket socket) {
         this.psk = psk;
@@ -90,24 +92,67 @@ public final class P2pClient implements Closeable {
      */
     public static P2pClient establish(String psk, String[] rendezvousSpecs, long timeoutMs) throws IOException {
         P2pClient client = new P2pClient(psk, bindSocket());
+        client.runEstablish(rendezvousSpecs, timeoutMs);
+        return client;
+    }
 
-        client.publicEndpoint = client.discoverPublic();
-        client.publicEndpoint6 = localIPv6Endpoint(client.socket.getLocalPort());
-        client.startLoops();
+    /**
+     * A client whose rendezvous and punch phase runs on the first channel
+     * instead of now.
+     *
+     * <p>The server list pings every entry as soon as the multiplayer screen
+     * opens, and that happens on the render thread, so it must not block on
+     * STUN and a rendezvous round trip. With this constructor only the sockets
+     * are bound; the wait happens later on the bridge's worker thread, which is
+     * exactly where the ping is already waiting.</p>
+     */
+    public static P2pClient lazy(String psk, String[] rendezvousSpecs, long timeoutMs) throws IOException {
+        P2pClient client = new P2pClient(psk, bindSocket());
+        client.lazySpecs = rendezvousSpecs;
+        client.lazyTimeout = timeoutMs;
+        return client;
+    }
+
+    /**
+     * Completes the deferred bring up, if this client has one. Safe to call
+     * repeatedly; a failure leaves the client retryable.
+     */
+    public void ensureEstablished() throws IOException {
+        if (lazySpecs == null) {
+            return;
+        }
+        synchronized (this) {
+            if (lazySpecs == null) {
+                return;
+            }
+            String[] specs = lazySpecs;
+            long timeout = lazyTimeout;
+            runEstablish(specs, timeout);
+            lazySpecs = null;
+        }
+    }
+
+    private void runEstablish(String[] rendezvousSpecs, long timeoutMs) throws IOException {
+        publicEndpoint = discoverPublic();
+        publicEndpoint6 = localIPv6Endpoint(socket.getLocalPort());
+        startLoops();
 
         long deadline = System.currentTimeMillis() + timeoutMs;
-        client.rendezvous = new RendezvousManager(rendezvousSpecs, psk);
-        client.rendezvous.start();
+        if (rendezvous != null) {
+            rendezvous.close();
+        }
+        rendezvous = new RendezvousManager(rendezvousSpecs, psk);
+        rendezvous.start();
 
         InetSocketAddress server = null;
         InetSocketAddress server6 = null;
         long lastPublish = 0;
         while (System.currentTimeMillis() < deadline && server == null) {
             if (System.currentTimeMillis() - lastPublish > 4000) {
-                client.rendezvous.publish("cli", endpointOf(client.publicEndpoint), client.publicEndpoint6);
+                rendezvous.publish("cli", endpointOf(publicEndpoint), publicEndpoint6);
                 lastPublish = System.currentTimeMillis();
             }
-            Rendezvous.Message message = client.rendezvous.poll(250);
+            Rendezvous.Message message = rendezvous.poll(250);
             if (message == null || !"srv".equals(message.role())) {
                 continue;
             }
@@ -117,22 +162,22 @@ public final class P2pClient implements Closeable {
             }
         }
         if (server == null) {
-            client.close();
             throw new IOException("no rendezvous answer");
         }
 
-        client.candidates.add(server);
-        if (server6 != null) {
-            client.candidates.add(server6);
+        if (!candidates.contains(server)) {
+            candidates.add(server);
         }
-        client.peer = server;
+        if (server6 != null && !candidates.contains(server6)) {
+            candidates.add(server6);
+        }
+        peer = server;
 
         // Do not block on punching: a directly reachable endpoint (typically
         // IPv6, or IPv4 with the firewall open) answers the first HELLO, and
         // the channel is up after one round trip. The puncher only runs in the
         // background, to open the NAT for the endpoints that need it.
-        client.startPuncher(deadline);
-        return client;
+        startPuncher(deadline);
     }
 
     /**
@@ -220,6 +265,7 @@ public final class P2pClient implements Closeable {
 
     /** Opens a new authenticated channel and returns its byte stream. */
     public KcpStream open(long timeoutMs) throws IOException {
+        ensureEstablished();
         if (peer == null) {
             throw new IOException("peer unknown");
         }

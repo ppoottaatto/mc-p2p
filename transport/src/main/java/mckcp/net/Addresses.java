@@ -154,6 +154,64 @@ public final class Addresses {
         return address;
     }
 
+    /**
+     * One configured server entry: a display name and the address to connect to.
+     */
+    public record Entry(String name, String address) {
+    }
+
+    /**
+     * Parses the jar config file: one {@code name:address} per line.
+     *
+     * <p>Lines that already start with a known address prefix ({@code p2p:} or
+     * {@code udp:}) are taken as the address with the default name, because
+     * those prefixes themselves contain a colon and would otherwise be split in
+     * the wrong place. Any other line with a colon is {@code name:address}; a
+     * line without one is an address with the default name.</p>
+     *
+     * <pre>
+     *   p2p:secret                     -&gt; default name, p2p:secret
+     *   Minecraft:udp:1.2.3.4:1234     -&gt; "Minecraft", udp:1.2.3.4:1234
+     *   滑滑水:mc.huahuamc.cn           -&gt; "滑滑水", mc.huahuamc.cn
+     *   mc.example.com                 -&gt; default name, mc.example.com
+     * </pre>
+     */
+    public static java.util.List<Entry> parseServerList(String text, String defaultName) {
+        java.util.List<Entry> out = new java.util.ArrayList<>();
+        if (text == null) {
+            return out;
+        }
+        for (String raw : text.split("\\R")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue;
+            }
+            String name = defaultName;
+            String address = line;
+            boolean isBareAddress = startsWithIgnoreCase(line, "p2p:") || startsWithIgnoreCase(line, "udp:");
+            if (!isBareAddress) {
+                int colon = line.indexOf(':');
+                if (colon > 0 && colon + 1 < line.length()) {
+                    name = line.substring(0, colon).trim();
+                    address = line.substring(colon + 1).trim();
+                }
+            }
+            if (address.isEmpty()) {
+                continue;
+            }
+            if (name.isEmpty()) {
+                name = defaultName;
+            }
+            out.add(new Entry(name, address));
+        }
+        return out;
+    }
+
+    private static boolean startsWithIgnoreCase(String value, String prefix) {
+        return value.length() >= prefix.length()
+                && value.regionMatches(true, 0, prefix, 0, prefix.length());
+    }
+
     /** Formats an endpoint, bracketing IPv6 literals. */
     public static String format(InetSocketAddress address) {
         if (address == null) {

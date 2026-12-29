@@ -10,10 +10,6 @@
 | `mc-p2p-1.0.0.jar` | Fabric 26.3 客户端模组（纯 Java，无原生库，任何架构通用） |
 | `mckcp-windows-amd64.exe` / `mckcp-windows-arm64.exe` | 服务端转发程序（Windows） |
 | `mckcp-linux-amd64` / `mckcp-linux-arm64` | 服务端转发程序（Linux） |
-| `transport-1.0.0-cli.jar` | 传输层命令行工具，不开游戏也能验证链路 |
-| `mkcheck-*` | 网络自检：判断当前网络能否打洞 |
-| `mkclient-*` / `mkprobe-*` | 调试工具：隧道客户端 / rendezvous 探测 |
-
 ## 服务端
 
 ```powershell
@@ -33,8 +29,8 @@ mckcp.exe -port 25565 -psk "自己的密码"
 把 `mc-p2p-1.0.0.jar` 放进 `mods/`，需要 Fabric Loader ≥ 0.20.1、Java 25，
 **不需要 Fabric API**。
 
-密码在 jar 内的 `mc-p2p.txt` 里，默认留空；留空则不会自动创建服务器卡片。用任意压缩软件
-编辑这个文件即可，不需要重新编译。自己添加服务器时支持三种地址：
+服务器列表在 jar 内的 `mc-p2p.txt` 里，一行一个 `名称:地址`，用任意压缩软件编辑即可，不需要重新编译。
+默认文件只有注释，因此不会自动创建任何条目。支持三种地址：
 
 | 地址 | 认证 | 加密 | 打洞 |
 | --- | --- | --- | --- |

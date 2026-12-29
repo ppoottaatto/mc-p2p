@@ -20,7 +20,9 @@ const arg = (name, fallback) => {
 const owner = 'ppoottaatto';
 const repo = 'mc-p2p';
 const tag = arg('--tag', 'v1.0.0');
+const version = tag.replace(/^v/, '');
 const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
+const replace = args.includes('--replace');
 const root = join(import.meta.dirname, '..');
 const notes = readFileSync(join(root, notesPath), 'utf8');
 
@@ -61,7 +63,7 @@ try {
 }
 
 const assets = [
-  'mc-p2p-1.0.0.jar',
+  `mc-p2p-${version}.jar`,
   'mckcp-windows-amd64.exe',
   'mckcp-windows-arm64.exe',
   'mckcp-linux-amd64',
@@ -71,7 +73,7 @@ const assets = [
   'mkclient-windows-amd64.exe',
   'mkclient-linux-amd64',
   'mkprobe-windows-amd64.exe',
-  'transport-1.0.0-cli.jar',
+  `transport-${version}-cli.jar`,
 ];
 
 const existing = new Set((await api(`https://api.github.com/repos/${owner}/${repo}/releases/${release.id}/assets`)).map((a) => a.name));

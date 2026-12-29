@@ -89,4 +89,35 @@ class AddressesTest {
         assertNull(Addresses.parseHostPort("203.0.113.7"));
         assertNull(Addresses.parseHostPort("203.0.113.7:70000"));
     }
-}
+
+    @Test
+    void parsesServerListEntries() {
+        String text = String.join("\n",
+                "# a comment",
+                "",
+                "p2p:secret-value",
+                "Minecraft服务器1:udp:1.2.3.4:1234",
+                "滑滑水:mc.huahuamc.cn",
+                "mc.example.com",
+                "   spaced :  udp:5.6.7.8:9  ");
+        java.util.List<Addresses.Entry> entries = Addresses.parseServerList(text, "默认");
+
+        assertEquals(5, entries.size());
+        assertEquals("默认", entries.get(0).name(), "a p2p: line keeps the default name");
+        assertEquals("p2p:secret-value", entries.get(0).address());
+        assertEquals("Minecraft服务器1", entries.get(1).name(), "the first colon splits name from address");
+        assertEquals("udp:1.2.3.4:1234", entries.get(1).address());
+        assertEquals("滑滑水", entries.get(2).name());
+        assertEquals("mc.huahuamc.cn", entries.get(2).address());
+        assertEquals("默认", entries.get(3).name(), "a bare address keeps the default name");
+        assertEquals("mc.example.com", entries.get(3).address());
+        assertEquals("spaced", entries.get(4).name(), "surrounding spaces are trimmed");
+        assertEquals("udp:5.6.7.8:9", entries.get(4).address());
+    }
+
+    @Test
+    void emptyServerListMeansNoEntries() {
+        assertTrue(Addresses.parseServerList(null, "默认").isEmpty());
+        assertTrue(Addresses.parseServerList("", "默认").isEmpty());
+        assertTrue(Addresses.parseServerList("# only comments\n\n", "默认").isEmpty());
+    }}

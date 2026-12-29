@@ -1,9 +1,8 @@
 package mckcp.mod;
 
-import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -27,15 +26,16 @@ import org.slf4j.LoggerFactory;
  *
  * <ul>
  *   <li>{@code p2p:<secret>} - discover the peer through the rendezvous and
- *       punch; this is what the generated server entry uses.</li>
+ *       punch;</li>
  *   <li>{@code udp:host:port[#secret]} - connect straight to a known endpoint,
  *       no rendezvous and no punching.</li>
  * </ul>
  *
  * <p>Every distinct endpoint keeps its own bridge (one loopback listener and one
- * UDP socket), so the server list can ping all of them instead of only the one
- * that was joined last. Creating a direct bridge is cheap - it only binds
- * sockets, the channel handshake happens per game connection.</p>
+ * UDP socket), so the server list can ping all of them. Direct bridges only bind
+ * sockets, so they can be created from the render thread; rendezvous bridges
+ * created for a ping defer STUN and the rendezvous round trip to the first
+ * connection, which happens on a worker thread.</p>
  *
  * <p>The home address is never stored in the mod, never printed and never shown
  * in the UI: in rendezvous mode it is only exchanged in encrypted form and then
@@ -49,8 +49,8 @@ public final class P2pEndpoint {
     /** Host part of the rendezvous address. */
     public static final String HOST = Addresses.HOST;
 
-    /** Resource read from the jar; edit it there, no rebuild needed. */
-    public static final String SECRET_RESOURCE = "/mc-p2p.txt";
+    /** Server list read from the jar; edit it there, no rebuild needed. */
+    public static final String CONFIG_RESOURCE = "/mc-p2p.txt";
 
     /**
      * Transports used only to exchange endpoints, tried in parallel.
@@ -78,54 +78,41 @@ public final class P2pEndpoint {
     /** key -> bridge; keys are "p2p|secret" or "udp|host:port|secret". */
     private static final Map<String, LoopbackBridge> BRIDGES = new LinkedHashMap<>();
 
-    private static volatile String jarSecret;
-    private static volatile boolean jarSecretLoaded;
+    private static volatile String configText;
+    private static volatile boolean configLoaded;
 
     private P2pEndpoint() {
     }
 
-    /**
-     * The shared secret stored in {@code mc-p2p.txt} inside the jar, or "" when
-     * the file is missing or carries no secret.
-     *
-     * <p>Comment lines start with {@code #}, blank lines are ignored and the
-     * first other line is the secret.</p>
-     */
-    public static String jarSecret() {
-        if (!jarSecretLoaded) {
+    /** The raw contents of {@link #CONFIG_RESOURCE}, or "" when missing. */
+    public static String configText() {
+        if (!configLoaded) {
             synchronized (LOCK) {
-                if (!jarSecretLoaded) {
-                    jarSecret = readJarSecret();
-                    jarSecretLoaded = true;
+                if (!configLoaded) {
+                    configText = readConfig();
+                    configLoaded = true;
                 }
             }
         }
-        return jarSecret;
+        return configText;
     }
 
-    private static String readJarSecret() {
-        try (InputStream in = P2pEndpoint.class.getResourceAsStream(SECRET_RESOURCE)) {
+    private static String readConfig() {
+        try (InputStream in = P2pEndpoint.class.getResourceAsStream(CONFIG_RESOURCE)) {
             if (in == null) {
                 return "";
             }
-            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                String value = line.trim();
-                if (value.isEmpty() || value.startsWith("#")) {
-                    continue;
-                }
-                return value;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
             }
+            return out.toString(StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOG.warn("[mc-p2p] cannot read {}: {}", SECRET_RESOURCE, e.getMessage());
+            LOG.warn("[mc-p2p] cannot read {}: {}", CONFIG_RESOURCE, e.getMessage());
+            return "";
         }
-        return "";
-    }
-
-    /** The address written into a freshly created server entry. */
-    public static String addressFor(String secret) {
-        return HOST + ":" + secret;
     }
 
     public static boolean isP2pAddress(String raw) {
@@ -146,10 +133,9 @@ public final class P2pEndpoint {
         return host != null && HOST.equalsIgnoreCase(host.trim());
     }
 
-    /** Secret of a p2p address, falling back to the one stored in the jar. */
+    /** Secret of a p2p address, or "" when it has none. */
     public static String pskFrom(String raw) {
-        String fromAddress = Addresses.pskFromP2p(raw, "");
-        return fromAddress.isEmpty() ? jarSecret() : fromAddress;
+        return Addresses.pskFromP2p(raw, "");
     }
 
     /** Optional secret of a udp address; null means an anonymous direct connection. */
@@ -184,12 +170,7 @@ public final class P2pEndpoint {
         return null;
     }
 
-    /**
-     * Gets or creates the bridge for a direct endpoint. Caller holds LOCK.
-     *
-     * <p>Only sockets are bound here, so this is safe to call from the render
-     * thread while the server list is being pinged.</p>
-     */
+    /** Gets or creates the bridge for a direct endpoint. Caller holds LOCK. */
     private static LoopbackBridge directBridgeLocked(InetSocketAddress peer, String secret) {
         String key = directKey(peer, secret);
         LoopbackBridge existing = liveLocked(key);
@@ -207,10 +188,40 @@ public final class P2pEndpoint {
         }
     }
 
-    /** Port the pinger should use for a rendezvous entry, or one that is closed. */
+    /**
+     * Gets or creates the bridge for a rendezvous secret. Caller holds LOCK.
+     *
+     * <p>When {@code deferred} is true the bridge is created without contacting
+     * the rendezvous: that happens on the first connection, on a worker thread.
+     * This is what lets the server list ping a {@code p2p} entry without the
+     * player having to join it once first.</p>
+     */
+    private static LoopbackBridge rendezvousBridgeLocked(String secret, boolean deferred) {
+        String key = rendezvousKey(secret);
+        LoopbackBridge existing = liveLocked(key);
+        if (existing != null) {
+            return existing;
+        }
+        try {
+            P2pClient client = deferred
+                    ? P2pClient.lazy(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS)
+                    : P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
+            LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
+            BRIDGES.put(key, created);
+            return created;
+        } catch (IOException e) {
+            LOG.warn("[mc-p2p] cannot open a rendezvous bridge: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** Port the pinger should use for a rendezvous entry, creating the bridge if needed. */
     public static int portFor(String psk) {
+        if (psk == null || psk.isBlank()) {
+            return Addresses.UNREACHABLE_PORT;
+        }
         synchronized (LOCK) {
-            LoopbackBridge ready = liveLocked(rendezvousKey(psk));
+            LoopbackBridge ready = rendezvousBridgeLocked(psk.trim(), true);
             return ready != null ? ready.port() : Addresses.UNREACHABLE_PORT;
         }
     }
@@ -223,34 +234,41 @@ public final class P2pEndpoint {
         }
     }
 
-    /** Brings the rendezvous tunnel up for psk, reusing an existing bridge. */
+    /**
+     * Brings the rendezvous tunnel up for psk, reusing an existing bridge.
+     *
+     * <p>A bridge created earlier by a ping is picked up here and its deferred
+     * bring up is completed, so a failure still surfaces as a punch failure
+     * rather than a bare disconnect.</p>
+     */
     public static CompletableFuture<LoopbackBridge> establish(String psk) {
         String secret = psk == null ? "" : psk.trim();
         if (secret.isEmpty()) {
             return CompletableFuture.failedFuture(
-                    new IOException("no shared secret: set one in " + SECRET_RESOURCE + " inside the jar"));
+                    new IOException("no shared secret: add one to the address, e.g. p2p:<secret>"));
         }
-        String key = rendezvousKey(secret);
+        LoopbackBridge existing;
         synchronized (LOCK) {
-            LoopbackBridge existing = liveLocked(key);
-            if (existing != null) {
-                return CompletableFuture.completedFuture(existing);
-            }
+            existing = liveLocked(rendezvousKey(secret));
         }
-        return CompletableFuture.supplyAsync(() -> {
-            synchronized (LOCK) {
-                LoopbackBridge existing = liveLocked(key);
-                if (existing != null) {
-                    return existing;
-                }
+        if (existing != null) {
+            LoopbackBridge ready = existing;
+            return CompletableFuture.supplyAsync(() -> {
                 try {
-                    P2pClient client = P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
-                    LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
-                    BRIDGES.put(key, created);
-                    return created;
+                    ready.ensureReady();
+                    return ready;
                 } catch (IOException e) {
                     throw new CompletionException(e);
                 }
+            }, EXECUTOR);
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            synchronized (LOCK) {
+                LoopbackBridge created = rendezvousBridgeLocked(secret, false);
+                if (created == null) {
+                    throw new CompletionException(new IOException("cannot open a rendezvous bridge"));
+                }
+                return created;
             }
         }, EXECUTOR);
     }
