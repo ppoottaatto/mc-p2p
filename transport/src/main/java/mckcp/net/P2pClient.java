@@ -328,6 +328,36 @@ public final class P2pClient implements Closeable {
         sendAll(datagram);
     }
 
+    /**
+     * Opens and immediately closes a channel, to prove the whole path works
+     * before the game is told to connect.
+     *
+     * <p>Punching is best effort and runs in the background, so without this a
+     * dead path only shows up as a dropped game connection. The caller uses the
+     * failure to report a hole punching error instead.</p>
+     */
+    public void probe(long totalMs) throws IOException {
+        ensureEstablished();
+        long deadline = System.currentTimeMillis() + totalMs;
+        IOException last = new IOException("handshake timeout");
+        while (System.currentTimeMillis() < deadline) {
+            long remaining = deadline - System.currentTimeMillis();
+            try {
+                KcpStream stream = open(Math.max(500, Math.min(1500, remaining)));
+                stream.close();
+                return;
+            } catch (IOException e) {
+                last = e;
+            }
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("interrupted", e);
+            }
+        }
+        throw last;
+    }
     void sendData(Channel channel, byte[] segment) throws IOException {
         if (channel.keys == null) {
             throw new IOException("channel not ready");

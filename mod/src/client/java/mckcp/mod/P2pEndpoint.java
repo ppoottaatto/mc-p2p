@@ -65,6 +65,9 @@ public final class P2pEndpoint {
     /** How long a full bring up (STUN + rendezvous + punch) may take. */
     public static final long CONNECT_TIMEOUT_MS = 10_000;
 
+    /** How long to keep retrying a probe channel before a join is refused. */
+    public static final long VERIFY_TIMEOUT_MS = 8_000;
+
     /** How long one channel handshake may take once the path is punched. */
     public static final long CHANNEL_TIMEOUT_MS = 10_000;
 
@@ -247,28 +250,24 @@ public final class P2pEndpoint {
             return CompletableFuture.failedFuture(
                     new IOException("no shared secret: add one to the address, e.g. p2p:<secret>"));
         }
-        LoopbackBridge existing;
-        synchronized (LOCK) {
-            existing = liveLocked(rendezvousKey(secret));
-        }
-        if (existing != null) {
-            LoopbackBridge ready = existing;
-            return CompletableFuture.supplyAsync(() -> {
-                try {
-                    ready.ensureReady();
-                    return ready;
-                } catch (IOException e) {
-                    throw new CompletionException(e);
-                }
-            }, EXECUTOR);
-        }
         return CompletableFuture.supplyAsync(() -> {
+            LoopbackBridge bridge;
             synchronized (LOCK) {
-                LoopbackBridge created = rendezvousBridgeLocked(secret, false);
-                if (created == null) {
-                    throw new CompletionException(new IOException("cannot open a rendezvous bridge"));
-                }
-                return created;
+                bridge = rendezvousBridgeLocked(secret, false);
+            }
+            if (bridge == null) {
+                throw new CompletionException(new IOException("cannot open a rendezvous bridge"));
+            }
+            try {
+                // Finish the deferred bring up (a ping may have created this
+                // bridge) and then prove the path: without the probe a dead
+                // path only shows up as a dropped game connection instead of
+                // the hole punching error.
+                bridge.ensureReady();
+                bridge.probe(VERIFY_TIMEOUT_MS);
+                return bridge;
+            } catch (IOException e) {
+                throw new CompletionException(e);
             }
         }, EXECUTOR);
     }

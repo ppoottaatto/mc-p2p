@@ -80,6 +80,11 @@ public final class LoopbackBridge implements Closeable {
         return listener.getLocalPort();
     }
 
+    /** Proves the path works, so a failure can be reported as such. */
+    public void probe(long totalMs) throws IOException {
+        client.probe(totalMs);
+    }
+
     /** Completes a lazily created client setup; no-op when already ready. */
     public void ensureReady() throws IOException {
         client.ensureEstablished();

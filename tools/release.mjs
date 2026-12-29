@@ -62,21 +62,36 @@ try {
   console.log(`created release ${tag} (id ${release.id})`);
 }
 
+// The release carries only the forwarder and the mod.
 const assets = [
   `mc-p2p-${version}.jar`,
   'mckcp-windows-amd64.exe',
   'mckcp-windows-arm64.exe',
   'mckcp-linux-amd64',
   'mckcp-linux-arm64',
-  'mkcheck-windows-amd64.exe',
-  'mkcheck-linux-amd64',
-  'mkclient-windows-amd64.exe',
-  'mkclient-linux-amd64',
-  'mkprobe-windows-amd64.exe',
-  `transport-${version}-cli.jar`,
 ];
 
-const existing = new Set((await api(`https://api.github.com/repos/${owner}/${repo}/releases/${release.id}/assets`)).map((a) => a.name));
+let currentAssets = await api(
+  `https://api.github.com/repos/${owner}/${repo}/releases/${release.id}/assets`,
+);
+
+if (replace) {
+  // Refresh the description and drop everything that is no longer shipped.
+  await api(`https://api.github.com/repos/${owner}/${repo}/releases/${release.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: notes }),
+  });
+  for (const asset of currentAssets) {
+    await api(`https://api.github.com/repos/${owner}/${repo}/releases/assets/${asset.id}`, {
+      method: 'DELETE',
+    });
+    console.log(`  removed ${asset.name}`);
+  }
+  currentAssets = [];
+}
+
+const existing = new Set(currentAssets.map((a) => a.name));
 
 for (const name of assets) {
   const path = join(root, 'dist', name);
