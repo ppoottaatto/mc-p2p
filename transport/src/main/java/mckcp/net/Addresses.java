@@ -214,12 +214,16 @@ public final class Addresses {
                 String before = line.substring(0, open).trim();
                 String after = line.substring(close + 1).trim();
                 if (before.isEmpty()) {
-                    // Quoted name; the address follows, possibly after a colon.
-                    String address = unquote(after.startsWith(":") ? after.substring(1) : after);
-                    if (address.isEmpty()) {
-                        return null;
+                    String rest = unquote(after.startsWith(":") ? after.substring(1) : after);
+                    if (rest.isEmpty()) {
+                        // The whole line is one quoted value, so it is the
+                        // address and the name stays default. This is how an
+                        // address that contains colons is written without a
+                        // name: "p2p:xxx".
+                        return quoted.isEmpty() ? null : new Entry(defaultName, quoted);
                     }
-                    return new Entry(quoted.isEmpty() ? defaultName : quoted, address);
+                    // Quoted name; the address follows, possibly after a colon.
+                    return new Entry(quoted.isEmpty() ? defaultName : quoted, rest);
                 }
                 // Quoted address; the name precedes it, possibly with a colon.
                 String name = before.endsWith(":")
