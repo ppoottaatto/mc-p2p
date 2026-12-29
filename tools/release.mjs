@@ -1,0 +1,101 @@
+// Creates a GitHub release and uploads the build outputs as assets.
+//
+//   GH_TOKEN=... node tools/release.mjs --tag v1.0.0 --notes docs/RELEASE-v1.0.0.md
+
+import { readFileSync, statSync, existsSync } from 'node:fs';
+import { join, basename } from 'node:path';
+
+const token = process.env.GH_TOKEN;
+if (!token) {
+  console.error('GH_TOKEN is required');
+  process.exit(2);
+}
+
+const args = process.argv.slice(2);
+const arg = (name, fallback) => {
+  const i = args.indexOf(name);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const owner = 'ppoottaatto';
+const repo = 'mc-p2p';
+const tag = arg('--tag', 'v1.0.0');
+const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
+const root = join(import.meta.dirname, '..');
+const notes = readFileSync(join(root, notesPath), 'utf8');
+
+const headers = {
+  Authorization: `token ${token}`,
+  'User-Agent': 'mc-p2p-release',
+  Accept: 'application/vnd.github+json',
+};
+
+async function api(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { ...headers, ...(options.headers || {}) } });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`${options.method || 'GET'} ${url} -> ${response.status}: ${text.slice(0, 500)}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+// Reuse an existing release for the tag, otherwise create it.
+let release = null;
+try {
+  release = await api(`https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`);
+  console.log(`release ${tag} already exists (id ${release.id})`);
+} catch (e) {
+  if (!String(e.message).includes('404')) throw e;
+  release = await api(`https://api.github.com/repos/${owner}/${repo}/releases`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      tag_name: tag,
+      name: `mc-p2p ${tag}`,
+      body: notes,
+      draft: false,
+      prerelease: false,
+    }),
+  });
+  console.log(`created release ${tag} (id ${release.id})`);
+}
+
+const assets = [
+  'mc-p2p-1.0.0.jar',
+  'mckcp-windows-amd64.exe',
+  'mckcp-windows-arm64.exe',
+  'mckcp-linux-amd64',
+  'mckcp-linux-arm64',
+  'mkcheck-windows-amd64.exe',
+  'mkcheck-linux-amd64',
+  'mkclient-windows-amd64.exe',
+  'mkclient-linux-amd64',
+  'mkprobe-windows-amd64.exe',
+  'transport-1.0.0-cli.jar',
+];
+
+const existing = new Set((await api(`https://api.github.com/repos/${owner}/${repo}/releases/${release.id}/assets`)).map((a) => a.name));
+
+for (const name of assets) {
+  const path = join(root, 'dist', name);
+  if (!existsSync(path)) {
+    console.warn(`  skip ${name} (not built)`);
+    continue;
+  }
+  if (existing.has(name)) {
+    console.log(`  ${name} already uploaded`);
+    continue;
+  }
+  const data = readFileSync(path);
+  const uploaded = await api(
+    `https://uploads.github.com/repos/${owner}/${repo}/releases/${release.id}/assets?name=${encodeURIComponent(name)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: data,
+    },
+  );
+  console.log(`  uploaded ${name} (${statSync(path).size} bytes, asset id ${uploaded.id})`);
+}
+
+console.log(`done: https://github.com/${owner}/${repo}/releases/tag/${tag}`);

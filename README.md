@@ -61,6 +61,15 @@ public ipv6       : 2408:8215:...:f65
 - 端口不同 / IP 不同 → 对称型，打洞会失败；
 - 有 `public ipv6` → 还有一条不需要 NAT 的直连路径（见下）。
 
+## 下载
+
+预编译产物在 [Releases](https://github.com/ppoottaatto/mc-p2p/releases)：服务端转发程序与模组 jar 在同一个 release 里。
+国内网络可以用镜像下载模组：
+
+```
+https://v6.gh-proxy.org/https://github.com/ppoottaatto/mc-p2p/releases/download/v1.0.0/mc-p2p-1.0.0.jar
+```
+
 ## 快速开始
 
 ### 1. 服务端所在机器
@@ -76,6 +85,19 @@ mckcp.exe -port 25565 -psk "换成随机串"
 - `mckcp` 占用 **UDP 25565**；TCP 与 UDP 同号不冲突。
 - 启动后会打印 `public endpoint: 1.2.3.x:25565 (via stun.miwifi.com:3478)`，日志里的 IP 是打码的。
 - 公网地址是动态的也不用管：默认每 45 秒重新探测一次（`-refresh`），变了会自动重新发布。
+
+### 密码别和别人撞
+
+rendezvous 的 topic 由密码派生，**两个服务端用同一个密码会互相收到对方的通告**，
+客户端可能被送到错误的机器。程序做了两层检测：
+
+```powershell
+mckcp.exe -check-psk -psk "候选密码"
+# 退出码 0 = 没人用，3 = 已被占用（会列出对方的端点与实例号）
+```
+
+正常运行时也会检测：订阅到别的实例发来的 `srv` 通告就立刻告警，
+启动 3 秒后如果仍然存在冲突会再汇总一次。实例号每次启动随机，所以告警只说明"有别人在用这个密码"。
 
 ### 2. 客户端
 
