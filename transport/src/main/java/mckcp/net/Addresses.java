@@ -161,19 +161,29 @@ public final class Addresses {
     }
 
     /**
-     * Parses the jar config file: one {@code name:address} per line.
+     * Parses the jar config file: one entry per line.
      *
-     * <p>Lines that already start with a known address prefix ({@code p2p:} or
-     * {@code udp:}) are taken as the address with the default name, because
-     * those prefixes themselves contain a colon and would otherwise be split in
-     * the wrong place. Any other line with a colon is {@code name:address}; a
-     * line without one is an address with the default name.</p>
+     * <p>Without quotes the separator is the first colon: the name is whatever
+     * precedes it and the address is whatever follows. As soon as a line
+     * contains double quotes the quotes decide instead, and no colon counting
+     * happens:</p>
+     *
+     * <ul>
+     *   <li>a quoted part at the start is the <em>name</em>, the rest (after an
+     *       optional colon) is the address;</li>
+     *   <li>a quoted part anywhere else is the <em>address</em>, the part before
+     *       it (minus an optional trailing colon) is the name.</li>
+     * </ul>
+     *
+     * <p>The quotes themselves are never part of either value. A line without
+     * any colon is an address with the default name.</p>
      *
      * <pre>
-     *   p2p:secret                     -&gt; default name, p2p:secret
-     *   Minecraft:udp:1.2.3.4:1234     -&gt; "Minecraft", udp:1.2.3.4:1234
-     *   滑滑水:mc.huahuamc.cn           -&gt; "滑滑水", mc.huahuamc.cn
-     *   mc.example.com                 -&gt; default name, mc.example.com
+     *   Minecraft:udp:1.2.3.4:1234          -&gt; "Minecraft", udp:1.2.3.4:1234
+     *   滑滑水:mc.huahuamc.cn               -&gt; "滑滑水", mc.huahuamc.cn
+     *   "example:example":udp:1.2.3.4:1     -&gt; "example:example", udp:1.2.3.4:1
+     *   example:example:"3c3u.cn:25565"     -&gt; "example:example", 3c3u.cn:25565
+     *   mc.example.com                      -&gt; default name, mc.example.com
      * </pre>
      */
     public static java.util.List<Entry> parseServerList(String text, String defaultName) {
@@ -186,30 +196,59 @@ public final class Addresses {
             if (line.isEmpty() || line.startsWith("#")) {
                 continue;
             }
-            String name = defaultName;
-            String address = line;
-            boolean isBareAddress = startsWithIgnoreCase(line, "p2p:") || startsWithIgnoreCase(line, "udp:");
-            if (!isBareAddress) {
-                int colon = line.indexOf(':');
-                if (colon > 0 && colon + 1 < line.length()) {
-                    name = line.substring(0, colon).trim();
-                    address = line.substring(colon + 1).trim();
-                }
+            Entry entry = parseLine(line, defaultName);
+            if (entry != null) {
+                out.add(entry);
             }
-            if (address.isEmpty()) {
-                continue;
-            }
-            if (name.isEmpty()) {
-                name = defaultName;
-            }
-            out.add(new Entry(name, address));
         }
         return out;
     }
 
-    private static boolean startsWithIgnoreCase(String value, String prefix) {
-        return value.length() >= prefix.length()
-                && value.regionMatches(true, 0, prefix, 0, prefix.length());
+    /** Parses one line; returns null when it carries no address. */
+    private static Entry parseLine(String line, String defaultName) {
+        int open = line.indexOf('"');
+        if (open >= 0) {
+            int close = line.indexOf('"', open + 1);
+            if (close > open) {
+                String quoted = line.substring(open + 1, close).trim();
+                String before = line.substring(0, open).trim();
+                String after = line.substring(close + 1).trim();
+                if (before.isEmpty()) {
+                    // Quoted name; the address follows, possibly after a colon.
+                    String address = unquote(after.startsWith(":") ? after.substring(1) : after);
+                    if (address.isEmpty()) {
+                        return null;
+                    }
+                    return new Entry(quoted.isEmpty() ? defaultName : quoted, address);
+                }
+                // Quoted address; the name precedes it, possibly with a colon.
+                String name = before.endsWith(":")
+                        ? before.substring(0, before.length() - 1).trim()
+                        : before;
+                return new Entry(name.isEmpty() ? defaultName : name, unquote(quoted));
+            }
+        }
+
+        int colon = line.indexOf(':');
+        if (colon < 0) {
+            String address = unquote(line);
+            return address.isEmpty() ? null : new Entry(defaultName, address);
+        }
+        String name = unquote(line.substring(0, colon));
+        String address = unquote(line.substring(colon + 1));
+        if (address.isEmpty()) {
+            return null;
+        }
+        return new Entry(name.isEmpty() ? defaultName : name, address);
+    }
+
+    /** Strips one pair of surrounding double quotes, if present. */
+    private static String unquote(String value) {
+        String trimmed = value.trim();
+        if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+            return trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     /** Formats an endpoint, bracketing IPv6 literals. */

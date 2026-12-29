@@ -99,20 +99,36 @@ class AddressesTest {
                 "Minecraft服务器1:udp:1.2.3.4:1234",
                 "滑滑水:mc.huahuamc.cn",
                 "mc.example.com",
-                "   spaced :  udp:5.6.7.8:9  ");
+                "   spaced :  udp:5.6.7.8:9  ",
+                "\"example:example\":udp:6.7.8.9:1",
+                "example:example:\"3c3u.cn:25565\"",
+                "引号地址:\"udp:9.9.9.9:2\"",
+                "\"整个引号\":\"udp:8.8.8.8:3\"");
         java.util.List<Addresses.Entry> entries = Addresses.parseServerList(text, "默认");
 
-        assertEquals(5, entries.size());
-        assertEquals("默认", entries.get(0).name(), "a p2p: line keeps the default name");
-        assertEquals("p2p:secret-value", entries.get(0).address());
-        assertEquals("Minecraft服务器1", entries.get(1).name(), "the first colon splits name from address");
+        assertEquals(9, entries.size());
+        assertEquals("p2p", entries.get(0).name(), "the first colon always separates name from address");
+        assertEquals("secret-value", entries.get(0).address());
+        assertEquals("Minecraft服务器1", entries.get(1).name());
         assertEquals("udp:1.2.3.4:1234", entries.get(1).address());
         assertEquals("滑滑水", entries.get(2).name());
         assertEquals("mc.huahuamc.cn", entries.get(2).address());
-        assertEquals("默认", entries.get(3).name(), "a bare address keeps the default name");
+        assertEquals("默认", entries.get(3).name(), "a line without a colon keeps the default name");
         assertEquals("mc.example.com", entries.get(3).address());
         assertEquals("spaced", entries.get(4).name(), "surrounding spaces are trimmed");
         assertEquals("udp:5.6.7.8:9", entries.get(4).address());
+        assertEquals("example:example", entries.get(5).name(), "a leading quoted part is the name");
+        assertEquals("udp:6.7.8.9:1", entries.get(5).address());
+        assertEquals("example:example", entries.get(6).name(), "a trailing quoted part is the address");
+        assertEquals("3c3u.cn:25565", entries.get(6).address());
+        assertEquals("引号地址", entries.get(7).name(), "quotes around the address are dropped");
+        assertEquals("udp:9.9.9.9:2", entries.get(7).address());
+        assertEquals("整个引号", entries.get(8).name(), "quotes around both parts are dropped");
+        assertEquals("udp:8.8.8.8:3", entries.get(8).address());
+        for (Addresses.Entry entry : entries) {
+            assertFalse(entry.name().contains("\""), "no quote leaks into the name: " + entry.name());
+            assertFalse(entry.address().contains("\""), "no quote leaks into the address: " + entry.address());
+        }
     }
 
     @Test
@@ -120,4 +136,5 @@ class AddressesTest {
         assertTrue(Addresses.parseServerList(null, "默认").isEmpty());
         assertTrue(Addresses.parseServerList("", "默认").isEmpty());
         assertTrue(Addresses.parseServerList("# only comments\n\n", "默认").isEmpty());
-    }}
+    }
+}

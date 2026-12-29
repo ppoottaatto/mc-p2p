@@ -1,18 +1,20 @@
 # mc-p2p server list
 #
-# One entry per line:  name:address
+# 一行一个服务器。
 #
-#   p2p:<secret>                       rendezvous + hole punching, default name
-#   Minecraft服务器1:udp:1.2.3.4:1234   direct UDP
-#   滑滑水:mc.huahuamc.cn               a normal server, left to vanilla
-#   mc.example.com                     address only, default name
+# 没有双引号时，以第一个冒号分隔：前面是名称，后面是地址。
 #
-# Rules:
-#   - lines starting with # are comments, blank lines are ignored;
-#   - a line that starts with "p2p:" or "udp:" is an address, and gets the
-#     default name (the same "Minecraft Server" vanilla suggests);
-#   - otherwise the first colon separates the name from the address;
-#   - a line without any colon is an address with the default name.
+#   Minecraft服务器:udp:1.2.3.4:1234
+#   滑滑水:mc.huahuamc.cn
+#   mc.example.com                    （整行没有冒号时使用默认名称）
 #
-# Edit this file inside the jar (any zip tool) and restart the game.
-# No rebuild needed. An empty list means this mod adds no entries at all.
+# 名称或地址本身含冒号时，用英文双引号括起来。此时以双引号为界，不再数冒号，
+# 引号不会写进名称或地址：
+#
+#   "example:example":udp:1.2.3.4:1234     名称 example:example，地址 udp:1.2.3.4:1234
+#   example:example:"3c3u.cn:25565"        名称 example:example，地址 3c3u.cn:25565
+#   "名称":"udp:1.2.3.4:1234"              两边都加也可以
+#
+# 以 # 开头是注释，空行忽略。
+# 改完直接覆盖回 jar（任意压缩软件），重启游戏即可，不需要重新编译。
+# 这个文件默认全是注释，所以默认不会添加任何服务器。
