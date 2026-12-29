@@ -289,6 +289,14 @@ x86_64 / aarch64 都可以，不需要为不同平台出不同的包。
 
 （按平台编译的只有 Go 写的服务端转发器，CI 产出 Windows/Linux × amd64/arm64 四份二进制。）
 
+## 许可证
+
+本项目采用 **GNU Lesser General Public License v3.0**（`LGPL-3.0-only`），
+完整文本见 [`LICENSE`](LICENSE)；它引用的 GPL-3.0 文本见 [`LICENSE.GPL-3.0`](LICENSE.GPL-3.0)。
+
+LGPL 允许把模组与 Minecraft 这类专有代码链接使用，同时对模组本身的修改保持开源要求：
+如果你修改并分发本模组，需要以同样的许可证提供对应源码。
+
 ## 已知限制
 
 - 打洞需要一次地址交换（原理上不可避免，见 `docs/RENDEZVOUS.md`）。地址交换走**可插拔的多传输
