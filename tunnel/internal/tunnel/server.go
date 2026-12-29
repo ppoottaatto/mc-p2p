@@ -76,6 +76,8 @@ type Server struct {
 
 	foreignMu sync.Mutex
 	foreign   map[string]time.Time
+	// punchAcked remembers which addresses answered a punch, for the log.
+	punchAcked map[string]time.Time
 
 	probeMu  sync.Mutex
 	probe    *pendingProbe
@@ -421,7 +423,12 @@ func (s *Server) serveRendezvous(transport rendezvous.Transport) {
 			s.noteForeign(msg)
 			continue
 		}
-		s.logf("connect request from %s via %s", redact(msg.Endpoint), transport.Name())
+		if msg.Endpoint6 != "" {
+			s.logf("connect request from %s / %s via %s",
+				redact(msg.Endpoint), redact(msg.Endpoint6), transport.Name())
+		} else {
+			s.logf("connect request from %s via %s (no public IPv6)", redact(msg.Endpoint), transport.Name())
+		}
 		s.AddPunchTarget(msg.Endpoint)
 		if msg.Endpoint6 != "" {
 			s.AddPunchTarget(msg.Endpoint6)
@@ -453,6 +460,22 @@ func (s *Server) noteForeign(msg rendezvous.Message) {
 		s.log.Printf("WARNING: another mc-p2p server is using the same secret (instance %s at %s); "+
 			"two servers sharing a secret share a rendezvous topic, so clients may reach the wrong one - change -psk",
 			msg.Instance, redact(msg.Endpoint))
+	}
+}
+
+// notePunchAck records that an address answered one of our punches. Logged once
+// per address so a retry loop does not flood the log.
+func (s *Server) notePunchAck(from *net.UDPAddr) {
+	key := from.String()
+	s.foreignMu.Lock()
+	if s.punchAcked == nil {
+		s.punchAcked = make(map[string]time.Time)
+	}
+	_, seen := s.punchAcked[key]
+	s.punchAcked[key] = time.Now()
+	s.foreignMu.Unlock()
+	if !seen {
+		s.log.Printf("punch ack from %s (that address is reachable inbound)", redact(key))
 	}
 }
 
@@ -581,6 +604,11 @@ func (s *Server) handleDatagram(b []byte, from *net.UDPAddr) {
 		reply := proto.AppendHeader(nil, proto.TypePunchAck, 0, 0)
 		reply = append(reply, pkt.Body[:8]...)
 		s.writeTo(from, reply)
+	case proto.TypePunchAck:
+		// A punch we sent was answered, so that address is reachable inbound.
+		// Logging the first answer per address is what tells an operator which
+		// family actually got through.
+		s.notePunchAck(from)
 	case proto.TypeHello:
 		s.handleHello(pkt, from)
 	case proto.TypeData:
