@@ -292,9 +292,10 @@ x86_64 / aarch64 都可以，不需要为不同平台出不同的包。
 
 ## 许可证
 
-本项目采用 **GNU Lesser General Public License v3.0**（`LGPL-3.0-only`），完整文本见 [`LICENSE`](LICENSE)。
-LGPLv3 本身就是在 GPLv3 之上附加额外许可条款的合并版本，其中的 GPLv3 条款以引用方式生效
-（原文：<https://www.gnu.org/licenses/gpl-3.0.txt>）。
+本项目采用 **GNU Lesser General Public License v3.0**（`LGPL-3.0-only`）。
+
+[`LICENSE`](LICENSE) 是 GNU 发布的 **LGPL 3.0 合并版**：前半是 LGPL 的附加许可条款，
+后半直接接上所包含的 GPL 3.0 全文，一个文件就是完整条款，不需要再附带单独的 GPL 文件。
 
 LGPL 允许把模组与 Minecraft 这类专有代码链接使用，同时对模组本身的修改保持开源要求：
 如果你修改并分发本模组，需要以同样的许可证提供对应源码。
