@@ -1,7 +1,11 @@
 package mckcp.mod;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
@@ -40,11 +44,8 @@ public final class P2pEndpoint {
     /** Host part of the rendezvous address. */
     public static final String HOST = Addresses.HOST;
 
-    /** Compile time default shared secret; must match the tunnel's -psk. */
-    public static final String PSK = "mc-p2p-change-me-please";
-
-    /** The address written into a freshly created server entry. */
-    public static final String ADDRESS = HOST + ":" + PSK;
+    /** Resource read from the jar; edit it there, no rebuild needed. */
+    public static final String SECRET_RESOURCE = "/mc-p2p.txt";
 
     /**
      * Transports used only to exchange endpoints, tried in parallel.
@@ -73,7 +74,54 @@ public final class P2pEndpoint {
     private static String bridgePsk;
     private static InetSocketAddress bridgePeer;
 
+    private static volatile String jarSecret;
+    private static volatile boolean jarSecretLoaded;
+
     private P2pEndpoint() {
+    }
+
+    /**
+     * The shared secret stored in {@code mc-p2p.txt} inside the jar, or "" when
+     * the file is missing or carries no secret.
+     *
+     * <p>Comment lines start with {@code #}, blank lines are ignored and the
+     * first other line is the secret.</p>
+     */
+    public static String jarSecret() {
+        if (!jarSecretLoaded) {
+            synchronized (LOCK) {
+                if (!jarSecretLoaded) {
+                    jarSecret = readJarSecret();
+                    jarSecretLoaded = true;
+                }
+            }
+        }
+        return jarSecret;
+    }
+
+    private static String readJarSecret() {
+        try (InputStream in = P2pEndpoint.class.getResourceAsStream(SECRET_RESOURCE)) {
+            if (in == null) {
+                return "";
+            }
+            BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String value = line.trim();
+                if (value.isEmpty() || value.startsWith("#")) {
+                    continue;
+                }
+                return value;
+            }
+        } catch (IOException e) {
+            LOG.warn("[mc-p2p] cannot read {}: {}", SECRET_RESOURCE, e.getMessage());
+        }
+        return "";
+    }
+
+    /** The address written into a freshly created server entry. */
+    public static String addressFor(String secret) {
+        return HOST + ":" + secret;
     }
 
     public static boolean isP2pAddress(String raw) {
@@ -94,9 +142,10 @@ public final class P2pEndpoint {
         return host != null && HOST.equalsIgnoreCase(host.trim());
     }
 
-    /** Extracts the shared secret from a p2p address, falling back to the constant. */
+    /** Secret of a p2p address, falling back to the one stored in the jar. */
     public static String pskFrom(String raw) {
-        return Addresses.pskFromP2p(raw, PSK);
+        String fromAddress = Addresses.pskFromP2p(raw, "");
+        return fromAddress.isEmpty() ? jarSecret() : fromAddress;
     }
 
     /** Optional secret of a udp address; null means an anonymous direct connection. */
@@ -144,7 +193,11 @@ public final class P2pEndpoint {
 
     /** Brings the rendezvous tunnel up for psk, reusing an existing bridge. */
     public static CompletableFuture<LoopbackBridge> establish(String psk) {
-        String secret = psk == null || psk.isBlank() ? PSK : psk;
+        String secret = psk == null ? "" : psk.trim();
+        if (secret.isEmpty()) {
+            return CompletableFuture.failedFuture(
+                    new IOException("no shared secret: set one in " + SECRET_RESOURCE + " inside the jar"));
+        }
         return CompletableFuture.supplyAsync(() -> {
             synchronized (LOCK) {
                 if (bridge != null && bridge.isOpen() && bridgePeer == null && secret.equals(bridgePsk)) {

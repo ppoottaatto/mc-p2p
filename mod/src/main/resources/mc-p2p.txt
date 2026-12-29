@@ -1,0 +1,13 @@
+# mc-p2p
+#
+# The shared secret this mod uses for "p2p" server entries. Edit this file
+# inside the mod jar (any zip tool, no rebuild needed) and restart the game.
+#
+# Leave it empty to skip creating the default server entry: add a server
+# yourself instead, for example
+#
+#     p2p:<secret>          rendezvous + hole punching
+#     udp:<host>:<port>     direct UDP, no secret at all
+#
+# Rules: lines starting with '#' are comments, blank lines are ignored, and the
+# first other line is the secret. The secret must match the tunnel's -psk.

@@ -65,6 +65,13 @@ public class ConnectScreenMixin {
     private static void connectRendezvous(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
                                           String raw, ServerData serverData, TransferState transferState) {
         String psk = P2pEndpoint.pskFrom(raw);
+        if (psk.isEmpty()) {
+            // Not a punch failure: there is nothing to try with. Say so, in the
+            // same place and shape vanilla reports a failed connection.
+            failLikeVanilla(access, minecraft,
+                    new java.io.IOException("\u672a\u914d\u7f6e p2p \u5bc6\u7801\uff1a\u8bf7\u4fee\u6539 jar \u5185\u7684 mc-p2p.txt"));
+            return;
+        }
         P2pEndpoint.establish(psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
             if (minecraft.gui.screen() != screen) {
                 return; // cancelled while punching
