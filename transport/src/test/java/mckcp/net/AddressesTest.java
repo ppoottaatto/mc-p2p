@@ -103,12 +103,15 @@ class AddressesTest {
                 "\"example:example\":udp:6.7.8.9:1",
                 "example:example:\"3c3u.cn:25565\"",
                 "引号地址:\"udp:9.9.9.9:2\"",
-                "\"整个引号\":\"udp:8.8.8.8:3\"");
+                "\"整个引号\":\"udp:8.8.8.8:3\"",
+                "udp:1.1.1.1:1111");
         java.util.List<Addresses.Entry> entries = Addresses.parseServerList(text, "默认");
 
-        assertEquals(9, entries.size());
-        assertEquals("p2p", entries.get(0).name(), "the first colon always separates name from address");
+        assertEquals(10, entries.size());
+        assertEquals("p2p", entries.get(0).name(), "there is no p2p: exception: the first colon splits");
         assertEquals("secret-value", entries.get(0).address());
+        assertEquals("udp", entries.get(9).name(), "nor a udp: exception");
+        assertEquals("1.1.1.1:1111", entries.get(9).address());
         assertEquals("Minecraft服务器1", entries.get(1).name());
         assertEquals("udp:1.2.3.4:1234", entries.get(1).address());
         assertEquals("滑滑水", entries.get(2).name());
