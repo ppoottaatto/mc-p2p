@@ -1,5 +1,6 @@
 package mckcp.tools;
 
+import mckcp.net.P2pClient;
 import mckcp.net.Rendezvous;
 import mckcp.net.RendezvousManager;
 
@@ -17,7 +18,7 @@ public final class RendezvousProbe {
 
     public static void main(String[] args) throws Exception {
         String spec = args.length > 0 ? args[0] : "mqtt://broker.emqx.io:1883";
-        String psk = args.length > 1 ? args[1] : "mc-p2p-change-me-please";
+        String psk = args.length > 1 ? args[1] : P2pClient.DEFAULT_PSK;
 
         RendezvousManager manager = new RendezvousManager(new String[] {spec}, psk);
         if (manager.isEmpty()) {

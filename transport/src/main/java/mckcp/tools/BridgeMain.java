@@ -27,7 +27,7 @@ public final class BridgeMain {
         String server = "127.0.0.1:25565";
         String spec = null;
         String address = null;
-        String psk = "mc-p2p-change-me-please";
+        String psk = P2pClient.DEFAULT_PSK;
         long timeout = 10000;
 
         for (int i = 0; i < args.length; i++) {
