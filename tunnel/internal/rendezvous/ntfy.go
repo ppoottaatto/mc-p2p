@@ -124,8 +124,8 @@ func (n *ntfyTransport) fresh(id string) bool {
 	return true
 }
 
-func (n *ntfyTransport) Publish(role, endpoint, endpoint6 string) error {
-	body, err := encodePayload(n.aead, role, endpoint, endpoint6)
+func (n *ntfyTransport) Publish(role, endpoint, endpoint6, instance string) error {
+	body, err := encodePayload(n.aead, role, endpoint, endpoint6, instance)
 	if err != nil {
 		return err
 	}

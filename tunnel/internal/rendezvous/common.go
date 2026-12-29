@@ -17,10 +17,16 @@ import (
 // Endpoint is always present. Endpoint6 is only set when the peer has a public
 // IPv6 address, in which case clients try that path first: over IPv6 there is
 // usually no NAT at all, so a direct connection works without punching.
+//
+// Instance identifies the tunnel process that sent a "srv" announcement. It is
+// what lets a tunnel notice that somebody else is using the same secret: two
+// machines with the same passphrase share a rendezvous topic and would answer
+// each other's clients.
 type Message struct {
 	Role      string
 	Endpoint  string
 	Endpoint6 string
+	Instance  string
 	Stamp     int64
 	ID        string
 }
@@ -33,8 +39,9 @@ type Transport interface {
 	Name() string
 	// Start begins receiving in the background.
 	Start()
-	// Publish announces the endpoints on the channel. endpoint6 may be empty.
-	Publish(role, endpoint, endpoint6 string) error
+	// Publish announces the endpoints on the channel. endpoint6 and instance
+	// may be empty.
+	Publish(role, endpoint, endpoint6, instance string) error
 	// Messages yields announcements from the peer.
 	Messages() <-chan Message
 	// Close releases resources.
@@ -65,15 +72,16 @@ func keyFor(psk string) cipher.AEAD {
 //
 //	1|role|endpoint|stamp|id
 //	2|role|endpoint|stamp|id|endpoint6
-const payloadVersion = "2"
+//	3|role|endpoint|stamp|id|endpoint6|instance
+const payloadVersion = "3"
 
-func encodePayload(aead cipher.AEAD, role, endpoint, endpoint6 string) (string, error) {
+func encodePayload(aead cipher.AEAD, role, endpoint, endpoint6, instance string) (string, error) {
 	id := make([]byte, 6)
 	if _, err := rand.Read(id); err != nil {
 		return "", err
 	}
-	plain := fmt.Sprintf("%s|%s|%s|%d|%s|%s",
-		payloadVersion, role, endpoint, time.Now().UnixMilli(), hex.EncodeToString(id), endpoint6)
+	plain := fmt.Sprintf("%s|%s|%s|%d|%s|%s|%s",
+		payloadVersion, role, endpoint, time.Now().UnixMilli(), hex.EncodeToString(id), endpoint6, instance)
 	nonce := make([]byte, aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", err
@@ -96,20 +104,27 @@ func decodePayload(aead cipher.AEAD, text string) (Message, bool) {
 		return Message{}, false
 	}
 	fields := strings.Split(string(plain), "|")
-
-	msg := Message{}
-	switch {
-	case len(fields) >= 5 && fields[0] == "1":
-		msg.Role, msg.Endpoint = fields[1], fields[2]
-		fmt.Sscanf(fields[3], "%d", &msg.Stamp)
-		msg.ID = fields[4]
-	case len(fields) >= 6 && fields[0] == "2":
-		msg.Role, msg.Endpoint = fields[1], fields[2]
-		fmt.Sscanf(fields[3], "%d", &msg.Stamp)
-		msg.ID = fields[4]
-		msg.Endpoint6 = fields[5]
+	if len(fields) < 5 {
+		return Message{}, false
+	}
+	switch fields[0] {
+	case "1":
+	case "2":
+		if len(fields) >= 6 {
+			// handled below
+		}
+	case "3":
 	default:
 		return Message{}, false
+	}
+
+	msg := Message{Role: fields[1], Endpoint: fields[2], ID: fields[4]}
+	fmt.Sscanf(fields[3], "%d", &msg.Stamp)
+	if fields[0] != "1" && len(fields) >= 6 {
+		msg.Endpoint6 = fields[5]
+	}
+	if fields[0] == "3" && len(fields) >= 7 {
+		msg.Instance = fields[6]
 	}
 
 	if msg.Endpoint == "" || !strings.Contains(msg.Endpoint, ":") {

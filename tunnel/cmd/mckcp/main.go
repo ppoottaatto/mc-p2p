@@ -27,11 +27,16 @@ func main() {
 		peer       = flag.String("peer", "", "static peer endpoint to punch (host:port)")
 		verbose    = flag.Bool("v", false, "verbose logging")
 		idle       = flag.Duration("idle", 90*time.Second, "close sessions idle for this long")
+		checkPsk   = flag.Bool("check-psk", false, "only check whether the secret is already used by another server, then exit")
 		refresh    = flag.Duration("refresh", 45*time.Second, "re-check the public endpoint this often (dynamic IP / CGNAT / IPv6 rotation)")
 	)
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "mckcp ", log.LstdFlags|log.Lmicroseconds)
+
+	if *checkPsk {
+		os.Exit(runCheck(*psk, splitList(*rendezvous), 6*time.Second, logger))
+	}
 
 	if *port <= 0 || *port > 65535 {
 		logger.Fatalf("invalid port %d", *port)

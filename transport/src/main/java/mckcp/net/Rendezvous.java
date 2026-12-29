@@ -161,10 +161,13 @@ public interface Rendezvous extends AutoCloseable {
                 if (parts.length < 5) {
                     return null;
                 }
+                // v1 has no IPv6 field; v2 and v3 add it, and v3 appends a
+                // server instance id that this client does not need.
+                String version = parts[0];
                 String endpoint6 = "";
-                if ("2".equals(parts[0]) && parts.length >= 6) {
-                    endpoint6 = parts[5];
-                } else if (!"1".equals(parts[0])) {
+                if ("2".equals(version) || "3".equals(version)) {
+                    endpoint6 = parts.length >= 6 ? parts[5] : "";
+                } else if (!"1".equals(version)) {
                     return null;
                 }
                 long stamp;

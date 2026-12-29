@@ -68,7 +68,7 @@ func TestReadPublishPacket(t *testing.T) {
 
 func TestPayloadCodecRoundTrip(t *testing.T) {
 	aead := keyFor("unit-test")
-	encoded, err := encodePayload(aead, "cli", "1.2.3.4:5678", "[2408::1]:26000")
+	encoded, err := encodePayload(aead, "cli", "1.2.3.4:5678", "[2408::1]:26000", "instance-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestPayloadCodecRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatal("payload did not decode")
 	}
-	if msg.Role != "cli" || msg.Endpoint != "1.2.3.4:5678" || msg.Endpoint6 != "[2408::1]:26000" {
+	if msg.Role != "cli" || msg.Endpoint != "1.2.3.4:5678" || msg.Endpoint6 != "[2408::1]:26000" || msg.Instance != "instance-1" {
 		t.Fatalf("unexpected message %+v", msg)
 	}
 	if msg.ID == "" || msg.Stamp == 0 {

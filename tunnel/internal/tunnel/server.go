@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"crypto/hmac"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -71,6 +72,10 @@ type Server struct {
 	publicV6 atomic.Value // string, the advertised IPv6 endpoint (may be empty)
 
 	transports []rendezvous.Transport
+	instanceID string
+
+	foreignMu sync.Mutex
+	foreign   map[string]time.Time
 
 	probeMu  sync.Mutex
 	probe    *pendingProbe
@@ -124,12 +129,14 @@ func NewServer(cfg Config, logger *log.Logger) *Server {
 		cfg.ProbeTimeout = 2 * time.Second
 	}
 	return &Server{
-		cfg:      cfg,
-		log:      logger,
-		sessions: make(map[uint32]*session),
-		targets:  make(map[string]time.Time),
-		stop:     make(chan struct{}),
-		ready:    make(chan struct{}),
+		cfg:        cfg,
+		log:        logger,
+		sessions:   make(map[uint32]*session),
+		targets:    make(map[string]time.Time),
+		foreign:    make(map[string]time.Time),
+		instanceID: hex.EncodeToString(proto.Rand(8)),
+		stop:       make(chan struct{}),
+		ready:      make(chan struct{}),
 	}
 }
 
@@ -376,7 +383,7 @@ func (s *Server) republish() {
 	}
 	ep6 := s.PublicEndpoint6()
 	for _, transport := range s.transports {
-		if err := transport.Publish("srv", ep, ep6); err != nil {
+		if err := transport.Publish("srv", ep, ep6, s.instanceID); err != nil {
 			s.logf("republish on %s failed: %v", transport.Name(), err)
 		}
 	}
@@ -402,6 +409,7 @@ func (s *Server) startRendezvous() {
 		s.log.Printf("rendezvous disabled: only static peers can connect")
 		return
 	}
+	go s.warnIfSharedSecret()
 	go s.republish()
 }
 
@@ -410,6 +418,7 @@ func (s *Server) startRendezvous() {
 func (s *Server) serveRendezvous(transport rendezvous.Transport) {
 	for msg := range transport.Messages() {
 		if msg.Role == "srv" {
+			s.noteForeign(msg)
 			continue
 		}
 		s.logf("connect request from %s via %s", redact(msg.Endpoint), transport.Name())
@@ -418,10 +427,52 @@ func (s *Server) serveRendezvous(transport rendezvous.Transport) {
 			s.AddPunchTarget(msg.Endpoint6)
 		}
 		if ep := s.PublicEndpoint(); ep != "" {
-			if err := transport.Publish("srv", ep, s.PublicEndpoint6()); err != nil {
+			if err := transport.Publish("srv", ep, s.PublicEndpoint6(), s.instanceID); err != nil {
 				s.logf("rendezvous publish failed: %v", err)
 			}
 		}
+	}
+}
+
+// noteForeign records another tunnel that is announcing itself on the same
+// rendezvous topic, which can only happen when two servers share a secret.
+func (s *Server) noteForeign(msg rendezvous.Message) {
+	if msg.Instance == "" || msg.Instance == s.instanceID {
+		return // our own announcement, or an older peer without an instance id
+	}
+	// A retained message from a server that is no longer running must not be
+	// mistaken for a live one.
+	if msg.Stamp > 0 && time.Since(time.UnixMilli(msg.Stamp)) > 5*time.Minute {
+		return
+	}
+	s.foreignMu.Lock()
+	_, seen := s.foreign[msg.Instance]
+	s.foreign[msg.Instance] = time.Now()
+	s.foreignMu.Unlock()
+	if !seen {
+		s.log.Printf("WARNING: another mc-p2p server is using the same secret (instance %s at %s); "+
+			"two servers sharing a secret share a rendezvous topic, so clients may reach the wrong one - change -psk",
+			msg.Instance, redact(msg.Endpoint))
+	}
+}
+
+// ForeignInstances lists the other instances seen on this rendezvous topic.
+func (s *Server) ForeignInstances() []string {
+	s.foreignMu.Lock()
+	defer s.foreignMu.Unlock()
+	out := make([]string, 0, len(s.foreign))
+	for id := range s.foreign {
+		out = append(out, id)
+	}
+	return out
+}
+
+// warnIfSharedSecret gives the transports a moment to deliver announcements,
+// then reports whether the secret is also in use by somebody else.
+func (s *Server) warnIfSharedSecret() {
+	time.Sleep(3 * time.Second)
+	if n := len(s.ForeignInstances()); n > 0 {
+		s.log.Printf("WARNING: %d other server(s) answer on this secret; use a unique -psk", n)
 	}
 }
 

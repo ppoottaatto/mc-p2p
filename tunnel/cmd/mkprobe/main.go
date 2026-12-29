@@ -47,7 +47,7 @@ func main() {
 	defer ticker.Stop()
 
 	publish := func() {
-		if err := transport.Publish("cli", "127.0.0.1:9", ""); err != nil {
+		if err := transport.Publish("cli", "127.0.0.1:9", "", ""); err != nil {
 			fmt.Printf("publish: %v\n", err)
 		}
 	}
