@@ -44,7 +44,6 @@ func main() {
 		fmt.Println("mckcp " + Version)
 		return
 	}
-	logger.Printf("mckcp %s starting", Version)
 
 	if *logPath != "" {
 		file, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -54,6 +53,7 @@ func main() {
 		defer file.Close()
 		logger.SetOutput(io.MultiWriter(os.Stdout, file))
 	}
+	logger.Printf("mckcp %s starting", Version)
 
 	if *checkPsk {
 		os.Exit(runCheck(*psk, splitList(*rendezvous), 6*time.Second, logger))
