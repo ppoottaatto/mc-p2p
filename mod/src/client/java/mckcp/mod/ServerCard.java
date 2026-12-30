@@ -68,8 +68,20 @@ public final class ServerCard {
             if (added > 0) {
                 list.save();
             }
-            P2pEndpoint.LOG.info("[mc-p2p] {} entr(ies) configured, {} added",
-                    entries.size(), added);
+            // Prepare every p2p entry in the background. A vanilla ping only
+            // waits a moment, while STUN, rendezvous and punching take a second
+            // or two; without this the first ping after starting the game fails
+            // and only works once the player has joined the server.
+            int warmed = 0;
+            for (int i = 0; i < list.size(); i++) {
+                ServerData data = list.get(i);
+                if (data != null && P2pEndpoint.isP2pAddress(data.ip)) {
+                    P2pEndpoint.warmUp(P2pEndpoint.pskFrom(data.ip));
+                    warmed++;
+                }
+            }
+            P2pEndpoint.LOG.info("[mc-p2p] {} entr(ies) configured, {} added, {} tunnel(s) warming up",
+                    entries.size(), added, warmed);
         } catch (Throwable t) {
             P2pEndpoint.LOG.warn("[mc-p2p] could not create the configured server entries", t);
         }

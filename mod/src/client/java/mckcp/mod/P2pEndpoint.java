@@ -78,6 +78,13 @@ public final class P2pEndpoint {
         return thread;
     });
 
+    /** Pre-warming runs on its own threads so a join is never queued behind it. */
+    private static final ExecutorService WARMUP = Executors.newCachedThreadPool(runnable -> {
+        Thread thread = new Thread(runnable, "mc-p2p-warmup");
+        thread.setDaemon(true);
+        return thread;
+    });
+
     /** key -> bridge; keys are "p2p|secret" or "udp|host:port|secret". */
     private static final Map<String, LoopbackBridge> BRIDGES = new LinkedHashMap<>();
 
@@ -211,10 +218,42 @@ public final class P2pEndpoint {
                     : P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
             LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
             BRIDGES.put(key, created);
+            if (deferred) {
+                // Start the STUN/rendezvous/punch work now, not when the server
+                // list pings: a vanilla ping only waits a moment, while this
+                // takes a second or two.
+                startWarmUp(client);
+            }
             return created;
         } catch (IOException e) {
             LOG.warn("[mc-p2p] cannot open a rendezvous bridge: {}", e.getMessage());
             return null;
+        }
+    }
+
+    /** Starts the deferred bring up in the background. */
+    private static void startWarmUp(P2pClient client) {
+        WARMUP.execute(() -> {
+            try {
+                client.ensureEstablished();
+            } catch (IOException e) {
+                LOG.info("[mc-p2p] tunnel not up yet ({}); the server list ping will retry", e.getMessage());
+            }
+        });
+    }
+
+    /**
+     * Prepares a p2p entry in the background so its first ping has something to
+     * talk to. Safe to call repeatedly.
+     */
+    public static void warmUp(String psk) {
+        if (psk == null || psk.isBlank()) {
+            return;
+        }
+        try {
+            portFor(psk.trim());
+        } catch (Throwable t) {
+            LOG.debug("[mc-p2p] warm up failed", t);
         }
     }
 

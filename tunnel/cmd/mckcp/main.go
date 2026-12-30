@@ -18,6 +18,9 @@ import (
 	"github.com/ppoottaatto/mc-p2p/tunnel/internal/tunnel"
 )
 
+// Version of the forwarder; bumped together with the mod release.
+const Version = "1.0.1"
+
 func main() {
 	var (
 		port       = flag.Int("port", 25565, "port used for both the UDP listener and the TCP target")
@@ -29,12 +32,19 @@ func main() {
 		verbose    = flag.Bool("v", false, "verbose logging")
 		idle       = flag.Duration("idle", 90*time.Second, "close sessions idle for this long")
 		checkPsk   = flag.Bool("check-psk", false, "only check whether the secret is already used by another server, then exit")
+		showVer    = flag.Bool("version", false, "print the version and exit")
 		refresh    = flag.Duration("refresh", 45*time.Second, "re-check the public endpoint this often (dynamic IP / CGNAT / IPv6 rotation)")
 		logPath    = flag.String("log", "", "append the log to this file as well (useful when running headless)")
 	)
 	flag.Parse()
 
 	logger := log.New(os.Stdout, "mckcp ", log.LstdFlags|log.Lmicroseconds)
+
+	if *showVer {
+		fmt.Println("mckcp " + Version)
+		return
+	}
+	logger.Printf("mckcp %s starting", Version)
 
 	if *logPath != "" {
 		file, err := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)

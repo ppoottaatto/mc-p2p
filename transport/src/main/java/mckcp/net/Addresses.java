@@ -183,7 +183,8 @@ public final class Addresses {
      *   滑滑水:mc.huahuamc.cn               -&gt; "滑滑水", mc.huahuamc.cn
      *   "example:example":udp:1.2.3.4:1     -&gt; "example:example", udp:1.2.3.4:1
      *   example:example:"3c3u.cn:25565"     -&gt; "example:example", 3c3u.cn:25565
-     *   mc.example.com                      -&gt; default name, mc.example.com`n     *   p2p:my-secret                       -&gt; "p2p", my-secret (no quote, no exception)
+     *   mc.example.com                      -&gt; default name, mc.example.com
+     *   p2p:my-secret                       -&gt; "p2p", my-secret (no quote, no exception)
      * </pre>
      */
     public static java.util.List<Entry> parseServerList(String text, String defaultName) {
