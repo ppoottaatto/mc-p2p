@@ -1,4 +1,4 @@
-// The Java transport is plain Java 25 with no dependencies so that it can be
+// The Java transport is plain Java with no dependencies so that it can be
 // unit tested (and used by the CLI tools) without Minecraft on the classpath.
 plugins {
 	id 'java-library'
@@ -7,13 +7,15 @@ plugins {
 version = '1.0.1'
 
 java {
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
+	// 21 is the lowest JVM any supported Minecraft version runs on, and the
+	// 1.21.11 build has to be able to consume this module too.
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
 	withSourcesJar()
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	it.options.release = 21
 	it.options.encoding = 'UTF-8'
 }
 
