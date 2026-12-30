@@ -25,9 +25,10 @@ const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
 const replace = args.includes('--replace');
 const root = join(import.meta.dirname, '..');
 // The mod jar carries the Minecraft version too, e.g. 1.0.1+mc26.3.
-const modVersion = /^mod_version=(.+)$/m
-  .exec(readFileSync(join(root, 'gradle.properties'), 'utf8'))[1]
-  .trim();
+const props = readFileSync(join(root, 'gradle.properties'), 'utf8');
+const prop = (name) => new RegExp('^' + name + '=(.+)$', 'm').exec(props)[1].trim();
+const modVersion = prop('mod_version');
+const modVersion12111 = prop('mod_version_12111');
 const notes = readFileSync(join(root, notesPath), 'utf8');
 
 const headers = {
@@ -69,6 +70,7 @@ try {
 // The release carries only the forwarder and the mod.
 const assets = [
   `mc-p2p-${modVersion}.jar`,
+  `mc-p2p-${modVersion12111}.jar`,
   'mckcp-windows-amd64.exe',
   'mckcp-windows-arm64.exe',
   'mckcp-linux-amd64',

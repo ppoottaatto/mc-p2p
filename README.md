@@ -63,6 +63,9 @@ public ipv6       : 2408:8215:...:f65
 
 ## 下载
 
+模组有两个构建：`mc-p2p-1.0.1+mc26.3fabric.jar`（Minecraft 26.3 / Java 25）和
+`mc-p2p-1.0.1+mc1.21.11fabric.jar`（Minecraft 1.21.11 / Java 21），功能完全一致。
+
 预编译产物在 [Releases](https://github.com/ppoottaatto/mc-p2p/releases)：服务端转发程序与模组 jar 在同一个 release 里。
 国内网络可以用镜像下载模组：
 

@@ -42,7 +42,8 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `mc-p2p-1.0.1.jar` | Fabric 26.3 客户端模组（纯 Java，无原生库，任何架构通用） |
+| `mc-p2p-1.0.1+mc26.3fabric.jar` | Fabric 26.3 客户端模组（Java 25） |
+| `mc-p2p-1.0.1+mc1.21.11fabric.jar` | Fabric 1.21.11 客户端模组（Java 21），功能与上一行完全一致 |
 | `mckcp-windows-amd64.exe` / `mckcp-windows-arm64.exe` | 服务端转发程序（Windows） |
 | `mckcp-linux-amd64` / `mckcp-linux-arm64` | 服务端转发程序（Linux） |
 
@@ -60,7 +61,7 @@ mckcp.exe -port 25565 -psk "自己的密码"
 
 ## 客户端
 
-把 jar 放进 `mods/`，需要 Fabric Loader ≥ 0.20.1、Java 25，不需要 Fabric API。
+把对应版本的 jar 放进 `mods/`：26.3 用 Java 25，1.21.11 用 Java 21，都不需要 Fabric API。
 服务器列表在 jar 内的 `mc-p2p.txt`，一行一个，没有引号时第一个冒号分隔名称和地址：
 
 ```
