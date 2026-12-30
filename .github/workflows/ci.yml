@@ -64,13 +64,14 @@ jobs:
       - name: build and test
         run: |
           chmod +x ./gradlew
-          ./gradlew :transport:test :mod:build :transport:cliJar --stacktrace
+          ./gradlew :transport:test :mod:build :mod-1.21.11:build :transport:cliJar --stacktrace
 
       - uses: actions/upload-artifact@v7
         with:
           name: mod-jar
           path: |
             mod/build/libs/*.jar
+            mod-1.21.11/build/libs/*.jar
             transport/build/libs/*.jar
           if-no-files-found: error
 

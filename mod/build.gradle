@@ -45,6 +45,8 @@ base {
 	archivesName = 'mc-p2p'
 }
 
+version = project.mod_version
+
 jar {
 	from {
 		project(':transport').sourceSets.main.output

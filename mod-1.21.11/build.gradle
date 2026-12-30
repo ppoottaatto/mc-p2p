@@ -1,0 +1,61 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// Same mod, built for Minecraft 1.21.11.
+//
+// That version is still obfuscated, so it needs official mappings and Java 21;
+// the only source difference is that the screen accessors are fields there
+// (`minecraft.screen`) instead of methods on `minecraft.gui`.
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"mc-p2p" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_12111_version}"
+	mappings loom.officialMojangMappings()
+	implementation "net.fabricmc:fabric-loader:${project.loader_12111_version}"
+
+	// The transport is plain Java (no Minecraft classes) and shared with the
+	// 26.3 build; it is merged into the jar below.
+	implementation project(':transport')
+}
+
+processResources {
+	def version = project.mod_version_12111
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 21
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+base {
+	archivesName = 'mc-p2p'
+}
+
+version = project.mod_version_12111
+
+jar {
+	from {
+		project(':transport').sourceSets.main.output
+	}
+}

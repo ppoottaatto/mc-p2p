@@ -12,3 +12,4 @@ rootProject.name = 'mc-p2p'
 
 include 'transport'
 include 'mod'
+include 'mod-1.21.11'

@@ -1,0 +1,17 @@
+{
+	"required": true,
+	"package": "mckcp.mod.mixin",
+	"compatibilityLevel": "JAVA_21",
+	"client": [
+		"ConnectScreenAccess",
+		"ConnectScreenMixin",
+		"MinecraftTickMixin",
+		"ServerAddressMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
