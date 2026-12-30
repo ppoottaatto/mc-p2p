@@ -22,7 +22,7 @@ loom {
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_12111_version}"
 	mappings loom.officialMojangMappings()
-	implementation "net.fabricmc:fabric-loader:${project.loader_12111_version}"
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_12111_version}"
 
 	// The transport is plain Java (no Minecraft classes) and shared with the
 	// 26.3 build; it is merged into the jar below.
