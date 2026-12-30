@@ -80,6 +80,11 @@ public final class LoopbackBridge implements Closeable {
         return listener.getLocalPort();
     }
 
+    /** True when the peer advertised a public IPv6 endpoint. */
+    public boolean peerHasIPv6() {
+        return client.peerHasIPv6();
+    }
+
     /** Proves the path works, so a failure can be reported as such. */
     public void probe(long totalMs) throws IOException {
         client.probe(totalMs);

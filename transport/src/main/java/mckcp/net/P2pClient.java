@@ -46,6 +46,14 @@ public final class P2pClient implements Closeable {
     private static final int PUNCH_INTERVAL_MS = 100;
     private static final int HELLO_INTERVAL_MS = 200;
 
+    /**
+     * How long the hole punched IPv4 path gets on its own before the direct
+     * IPv6 path is tried as well. The preferred order is IPv4 punching, then
+     * IPv6, because a punched IPv4 path is the one that works for peers without
+     * public IPv6 addresses.
+     */
+    private static final long IPV4_PHASE_MS = 700;
+
     private final String psk;
     private final boolean authenticated;
     private final DatagramSocket socket;
@@ -277,8 +285,9 @@ public final class P2pClient implements Closeable {
         channels.put(conv, channel);
         boolean ok = false;
         try {
-            sendHello(channel);
-            long deadline = System.currentTimeMillis() + timeoutMs;
+            long started = System.currentTimeMillis();
+            sendHello(channel, 0);
+            long deadline = started + timeoutMs;
             while (System.currentTimeMillis() < deadline) {
                 if (channel.ready.await(HELLO_INTERVAL_MS, TimeUnit.MILLISECONDS)) {
                     if (channel.failure != null) {
@@ -290,9 +299,10 @@ public final class P2pClient implements Closeable {
                 if (channel.failure != null) {
                     throw channel.failure;
                 }
-                sendHello(channel);
+                sendHello(channel, System.currentTimeMillis() - started);
             }
-            throw new IOException("handshake timeout");
+            // Both paths were tried by now, so the caller can say so.
+            throw new P2pFailure("handshake timeout", peerHasIPv6());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted", e);
@@ -304,7 +314,7 @@ public final class P2pClient implements Closeable {
         }
     }
 
-    private void sendHello(Channel channel) throws IOException {
+    private void sendHello(Channel channel, long elapsedMs) throws IOException {
         byte[] body;
         if (channel.authenticated) {
             body = Proto.appendHello(Proto.MODE_PSK, channel.nonceC,
@@ -325,7 +335,39 @@ public final class P2pClient implements Closeable {
         byte[] datagram = new byte[header.length + body.length];
         System.arraycopy(header, 0, datagram, 0, header.length);
         System.arraycopy(body, 0, datagram, header.length, body.length);
+        if (elapsedMs < IPV4_PHASE_MS) {
+            // Preferred order is IPv4 hole punching, then a direct IPv6 path:
+            // give the punched path a head start instead of racing both.
+            if (sendToFirstIPv4(datagram)) {
+                return;
+            }
+        }
         sendAll(datagram);
+    }
+
+    /** Sends to the first IPv4 candidate; false when there is none. */
+    private boolean sendToFirstIPv4(byte[] datagram) {
+        for (InetSocketAddress target : candidates) {
+            if (target.getAddress() instanceof java.net.Inet4Address) {
+                try {
+                    sendTo(target, datagram);
+                } catch (IOException ignored) {
+                    // fall through to the remaining candidates
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True when the peer advertised a public IPv6 endpoint. */
+    public boolean peerHasIPv6() {
+        for (InetSocketAddress target : candidates) {
+            if (target.getAddress() instanceof java.net.Inet6Address) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

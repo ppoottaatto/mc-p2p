@@ -30,7 +30,6 @@ import mckcp.mod.P2pEndpoint;
 @Mixin(ConnectScreen.class)
 public class ConnectScreenMixin {
 
-    private static final String PUNCH_FAILED = "P2P\u6253\u6d1e\u5931\u8d25";
 
     @Redirect(
             method = "startConnecting",
@@ -77,7 +76,7 @@ public class ConnectScreenMixin {
                 return; // cancelled while punching
             }
             if (error != null || bridge == null) {
-                fail(access, minecraft, PUNCH_FAILED, error);
+                fail(access, minecraft, P2pEndpoint.p2pFailureText(error), error);
                 return;
             }
             access.mcP2p$invokeConnect(minecraft,

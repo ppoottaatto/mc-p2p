@@ -21,6 +21,8 @@ const owner = 'ppoottaatto';
 const repo = 'mc-p2p';
 const tag = arg('--tag', 'v1.0.0');
 const version = tag.replace(/^v/, '');
+// The mod jar carries the Minecraft version too, e.g. 1.0.1+mc26.3.
+const modVersion = /^mod_version=(.+)$/m.exec(readFileSync(join(root, 'gradle.properties'), 'utf8'))[1].trim();
 const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
 const replace = args.includes('--replace');
 const root = join(import.meta.dirname, '..');
@@ -64,7 +66,7 @@ try {
 
 // The release carries only the forwarder and the mod.
 const assets = [
-  `mc-p2p-${version}.jar`,
+  `mc-p2p-${modVersion}.jar`,
   'mckcp-windows-amd64.exe',
   'mckcp-windows-arm64.exe',
   'mckcp-linux-amd64',
