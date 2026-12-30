@@ -310,7 +310,7 @@ LGPL 允许把模组与 Minecraft 这类专有代码链接使用，同时对模�
   层**：默认并行尝试 `mqtt://broker.emqx.io:1883`、`mqtt://test.mosquitto.org:1883`、
   `https://ntfy.sh`，任意一个通即可；也可以换成自建 mosquitto/ntfy，或用 `-peer` 完全关掉。
   它只传几条几百字节的密文，游戏数据一个字节都不经过。
-- 对称型 NAT 打洞会失败，此时按设计**不尝试中转**，直接显示 `P2P打洞失败`。
+- 对称型 NAT 打洞会失败，此时按设计**不尝试中转**，直接显示原版的连接失败界面。
   **CGNAT 本身不是问题**，只要端到端行为仍是锥形（`mkcheck.exe` 一测便知），详见
   `docs/NAT-TRAVERSAL.md`。
 - 动态公网 IP 没问题：服务端每 45 秒重查一次公网端点（`-refresh`），变了就立刻重新发布；
