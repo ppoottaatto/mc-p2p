@@ -301,8 +301,7 @@ public final class P2pClient implements Closeable {
                 }
                 sendHello(channel, System.currentTimeMillis() - started);
             }
-            // Both paths were tried by now, so the caller can say so.
-            throw new P2pFailure("handshake timeout", peerHasIPv6());
+            throw new IOException("handshake timeout");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted", e);
@@ -360,14 +359,21 @@ public final class P2pClient implements Closeable {
         return false;
     }
 
-    /** True when the peer advertised a public IPv6 endpoint. */
-    public boolean peerHasIPv6() {
-        for (InetSocketAddress target : candidates) {
-            if (target.getAddress() instanceof java.net.Inet6Address) {
-                return true;
-            }
+    /**
+     * Label of the path that was actually chosen, for the connecting screen.
+     *
+     * @return "IPv4 P2P", "IPv6 Direct", "IPv6 P2P", or null when nothing is up
+     */
+    public String pathLabel() {
+        InetSocketAddress target = peer;
+        if (target == null || target.getAddress() == null) {
+            return null;
         }
-        return false;
+        if (target.getAddress() instanceof java.net.Inet4Address) {
+            return "IPv4 P2P";
+        }
+        // A punch answer means the peer had to open a path to us first.
+        return punchAcked.get() ? "IPv6 P2P" : "IPv6 Direct";
     }
 
     /**

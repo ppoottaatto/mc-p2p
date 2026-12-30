@@ -6,8 +6,7 @@
 		"ConnectScreenAccess",
 		"ConnectScreenMixin",
 		"MinecraftTickMixin",
-		"ServerAddressMixin",
-		"ServerStatusPingerMixin"
+		"ServerAddressMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -12,8 +12,11 @@ import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.network.chat.Component;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import mckcp.mod.P2pEndpoint;
 
@@ -23,13 +26,27 @@ import mckcp.mod.P2pEndpoint;
  * <p>The whole vanilla flow (screen, cancel button, quick play bookkeeping,
  * report environment) already happened by the time {@code connect} is called;
  * only the address the connection is made to is changed to the local bridge.
- * If the tunnel cannot be established the vanilla disconnect screen is shown
- * with the P2P error, which is exactly the place and shape of the vanilla
- * connection error.</p>
+ * Failures use vanilla's own screen and wording.</p>
+ *
+ * <p>For a p2p entry the title of that screen also names the path that was
+ * chosen, for example {@code 正在连接至服务器… (IPv4 P2P)}. Only the title is
+ * annotated, and only for entries this mod owns.</p>
  */
 @Mixin(ConnectScreen.class)
 public class ConnectScreenMixin {
 
+    @Shadow
+    private Component status;
+
+    @Inject(method = "updateStatus", at = @At("HEAD"), cancellable = true)
+    private void mcP2p$annotateStatus(Component message, CallbackInfo callback) {
+        String label = P2pEndpoint.connectingLabel(this);
+        if (label == null || message == null) {
+            return;
+        }
+        this.status = message.copy().append(" (" + label + ")");
+        callback.cancel();
+    }
 
     @Redirect(
             method = "startConnecting",
@@ -65,10 +82,8 @@ public class ConnectScreenMixin {
                                           String raw, ServerData serverData, TransferState transferState) {
         String psk = P2pEndpoint.pskFrom(raw);
         if (psk.isEmpty()) {
-            // Not a punch failure: there is nothing to try with. Say so, in the
-            // same place and shape vanilla reports a failed connection.
             failLikeVanilla(access, minecraft,
-                    new java.io.IOException("\u672a\u914d\u7f6e p2p \u5bc6\u7801\uff1a\u8bf7\u4fee\u6539 jar \u5185\u7684 mc-p2p.txt"));
+                    new java.io.IOException("no p2p secret configured"));
             return;
         }
         P2pEndpoint.establish(psk).whenComplete((bridge, error) -> minecraft.execute(() -> {
@@ -76,9 +91,11 @@ public class ConnectScreenMixin {
                 return; // cancelled while punching
             }
             if (error != null || bridge == null) {
-                fail(access, minecraft, P2pEndpoint.p2pFailureText(error), error);
+                failLikeVanilla(access, minecraft, unwrap(error));
                 return;
             }
+            // Name the path that was chosen in the connecting screen title.
+            P2pEndpoint.setConnectingLabel(screen, bridge.pathLabel());
             access.mcP2p$invokeConnect(minecraft,
                     new ServerAddress("127.0.0.1", bridge.port()), serverData, transferState);
         }));
@@ -112,7 +129,7 @@ public class ConnectScreenMixin {
     private static void failLikeVanilla(ConnectScreenAccess access, Minecraft minecraft, Throwable error) {
         Screen parent = access.mcP2p$parent();
         String detail = error == null || error.getMessage() == null ? "unknown" : error.getMessage();
-        P2pEndpoint.LOG.warn("[mc-p2p] direct connection failed: {}", detail);
+        P2pEndpoint.LOG.warn("[mc-p2p] connection failed: {}", detail);
         minecraft.gui.setScreen(new DisconnectedScreen(
                 parent,
                 access.mcP2p$connectFailedTitle(),
@@ -124,14 +141,5 @@ public class ConnectScreenMixin {
             return error.getCause();
         }
         return error;
-    }
-
-    private static void fail(ConnectScreenAccess access, Minecraft minecraft, String text, Throwable error) {
-        Screen parent = access.mcP2p$parent();
-        P2pEndpoint.LOG.warn("[mc-p2p] connection failed: {}", error == null ? "invalid address" : error.getMessage());
-        minecraft.gui.setScreen(new DisconnectedScreen(
-                parent,
-                access.mcP2p$connectFailedTitle(),
-                Component.literal(text)));
     }
 }

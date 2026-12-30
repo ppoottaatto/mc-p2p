@@ -49,11 +49,22 @@ public final class P2pEndpoint {
     /** Host part of the rendezvous address. */
     public static final String HOST = Addresses.HOST;
 
-    /** Shown when hole punching could not bring the path up. */
-    public static final String PUNCH_FAILED = "P2P\u6253\u6d1e\u5931\u8d25";
+    /** Path labels remembered per connecting screen, weakly held. */
+    private static final Map<Object, String> CONNECTING_LABELS =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
-    /** Shown when both the punched path and the direct IPv6 path failed. */
-    public static final String PUNCH_AND_IPV6_FAILED = "P2P\u6253\u6d1e\u548cIPv6\u76f4\u8fde\u5747\u5931\u8d25";
+    /** Records the path label for a connecting screen, for its title text. */
+    public static void setConnectingLabel(Object screen, String label) {
+        if (screen == null || label == null) {
+            return;
+        }
+        CONNECTING_LABELS.put(screen, label);
+    }
+
+    /** The label to append to the connecting screen title, or null. */
+    public static String connectingLabel(Object screen) {
+        return screen == null ? null : CONNECTING_LABELS.get(screen);
+    }
 
     /** Server list read from the jar; edit it there, no rebuild needed. */
     public static final String CONFIG_RESOURCE = "/mc-p2p.txt";
@@ -334,34 +345,6 @@ public final class P2pEndpoint {
             }
             return CompletableFuture.completedFuture(created);
         }
-    }
-
-    /**
-     * Text for a failed p2p entry, used by the server list and the connect
-     * screen. It distinguishes "punching failed" from "punching and IPv6 both
-     * failed", so the stronger message only appears when an IPv6 path really
-     * existed.
-     */
-    public static String p2pFailureText(String address) {
-        String secret = pskFrom(address);
-        boolean ipv6 = false;
-        synchronized (LOCK) {
-            LoopbackBridge bridge = liveLocked(rendezvousKey(secret));
-            ipv6 = bridge != null && bridge.peerHasIPv6();
-        }
-        return ipv6 ? PUNCH_AND_IPV6_FAILED : PUNCH_FAILED;
-    }
-
-    /** Text for a p2p join failure, based on which paths the client tried. */
-    public static String p2pFailureText(Throwable error) {
-        Throwable cause = error;
-        while (cause != null) {
-            if (cause instanceof mckcp.net.P2pFailure failure) {
-                return failure.ipv6Attempted() ? PUNCH_AND_IPV6_FAILED : PUNCH_FAILED;
-            }
-            cause = cause.getCause() == cause ? null : cause.getCause();
-        }
-        return PUNCH_FAILED;
     }
 
     /** Logs why a channel stopped, so a dropped game connection is explainable. */

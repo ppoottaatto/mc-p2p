@@ -21,11 +21,13 @@ const owner = 'ppoottaatto';
 const repo = 'mc-p2p';
 const tag = arg('--tag', 'v1.0.0');
 const version = tag.replace(/^v/, '');
-// The mod jar carries the Minecraft version too, e.g. 1.0.1+mc26.3.
-const modVersion = /^mod_version=(.+)$/m.exec(readFileSync(join(root, 'gradle.properties'), 'utf8'))[1].trim();
 const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
 const replace = args.includes('--replace');
 const root = join(import.meta.dirname, '..');
+// The mod jar carries the Minecraft version too, e.g. 1.0.1+mc26.3.
+const modVersion = /^mod_version=(.+)$/m
+  .exec(readFileSync(join(root, 'gradle.properties'), 'utf8'))[1]
+  .trim();
 const notes = readFileSync(join(root, notesPath), 'utf8');
 
 const headers = {
