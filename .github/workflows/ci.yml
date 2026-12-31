@@ -43,6 +43,31 @@ jobs:
           done
           ls -l ../dist
 
+
+      # A mixin config that names a class which is not in the jar makes the game
+      # crash at startup with ClassNotFoundException, so fail the build here.
+      - name: verify every declared mixin exists in the jar
+        run: |
+          python3 - <<'PY'
+          import glob, json, sys, zipfile
+
+          failed = False
+          for jar in sorted(glob.glob('mod/build/libs/*.jar') + glob.glob('mod-1.21.11/build/libs/*.jar')):
+              with zipfile.ZipFile(jar) as archive:
+                  names = set(archive.namelist())
+                  configs = [n for n in names if n.endswith('mixins.json')]
+                  for config in configs:
+                      data = json.loads(archive.read(config))
+                      package = data['package'].replace('.', '/')
+                      for entry in data.get('client', []) + data.get('mixins', []):
+                          path = f"{package}/{entry}.class"
+                          if path not in names:
+                              print(f"{jar}: {config} declares {entry}, but {path} is missing")
+                              failed = True
+              print(f"checked {jar} ({len(configs)} config(s))")
+          sys.exit(1 if failed else 0)
+          PY
+
       - uses: actions/upload-artifact@v7
         with:
           name: tunnel-binaries
