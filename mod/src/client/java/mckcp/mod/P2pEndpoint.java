@@ -16,6 +16,7 @@ import mckcp.net.Addresses;
 import mckcp.net.LoopbackBridge;
 import mckcp.net.P2pClient;
 import mckcp.net.Rendezvous;
+import mckcp.net.RendezvousManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -88,6 +89,9 @@ public final class P2pEndpoint {
     /** How long one channel handshake may take once the path is punched. */
     public static final long CHANNEL_TIMEOUT_MS = 10_000;
 
+    /** How long to wait for the rendezvous to report the server IPv6. */
+    public static final long LOOKUP_TIMEOUT_MS = 8_000;
+
     private static final Object LOCK = new Object();
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "mc-p2p-connect");
@@ -104,6 +108,8 @@ public final class P2pEndpoint {
 
     /** key -> bridge; keys are "p2p|secret" or "udp|host:port|secret". */
     private static final Map<String, LoopbackBridge> BRIDGES = new LinkedHashMap<>();
+    /** IPv6 endpoint per tcp: secret, learned from the rendezvous. */
+    private static final Map<String, InetSocketAddress> TCP_TARGETS = new LinkedHashMap<>();
 
     private static volatile String configText;
     private static volatile boolean configLoaded;
@@ -173,6 +179,73 @@ public final class P2pEndpoint {
     /** Target of a udp address, or null when it is malformed. */
     public static InetSocketAddress udpTarget(String raw) {
         return Addresses.udpTarget(raw);
+    }
+
+    /** True for {@code tcp:<secret>}: plain TCP to the server's public IPv6. */
+    public static boolean isTcpAddress(String raw) {
+        return Addresses.isTcp(raw);
+    }
+
+    /** Secret of a {@code tcp:} address, or "". */
+    public static String tcpSecret(String raw) {
+        return Addresses.tcpSecret(raw);
+    }
+
+    /** The IPv6 endpoint learned for a {@code tcp:} secret, or null. */
+    public static InetSocketAddress tcpTarget(String secret) {
+        synchronized (LOCK) {
+            return TCP_TARGETS.get(secret);
+        }
+    }
+
+    /**
+     * Asks the rendezvous for the server's public IPv6 address and caches it.
+     *
+     * <p>The port comes from the advertised endpoint: the tunnel listens on the
+     * same port the Minecraft server uses, so it is the TCP port as well.</p>
+     */
+    public static CompletableFuture<InetSocketAddress> resolveTcp(String secret) {
+        String key = secret == null ? "" : secret.trim();
+        if (key.isEmpty()) {
+            return CompletableFuture.failedFuture(new IOException("no shared secret in the tcp: address"));
+        }
+        InetSocketAddress cached = tcpTarget(key);
+        if (cached != null) {
+            return CompletableFuture.completedFuture(cached);
+        }
+        return CompletableFuture.supplyAsync(() -> {
+            RendezvousManager manager = new RendezvousManager(RENDEZVOUS, key);
+            manager.start();
+            try {
+                long deadline = System.currentTimeMillis() + LOOKUP_TIMEOUT_MS;
+                long lastPublish = 0;
+                while (System.currentTimeMillis() < deadline) {
+                    if (System.currentTimeMillis() - lastPublish > 3000) {
+                        manager.publish("cli", "", "");
+                        lastPublish = System.currentTimeMillis();
+                    }
+                    Rendezvous.Message message = manager.poll(250);
+                    if (message == null || !"srv".equals(message.role())) {
+                        continue;
+                    }
+                    InetSocketAddress target = Addresses.parseHostPort(message.endpoint6());
+                    if (target != null) {
+                        synchronized (LOCK) {
+                            TCP_TARGETS.put(key, target);
+                        }
+                        return target;
+                    }
+                }
+            } finally {
+                manager.close();
+            }
+            throw new CompletionException(new IOException("the server reported no public IPv6 address"));
+        }, EXECUTOR);
+    }
+
+    /** Resolves a {@code tcp:} secret in the background, for the server list ping. */
+    public static void warmTcp(String secret) {
+        resolveTcp(secret);
     }
 
     private static String directKey(InetSocketAddress peer, String secret) {

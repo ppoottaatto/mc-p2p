@@ -67,6 +67,10 @@ public class ConnectScreenMixin {
 
         ConnectScreenAccess access = (ConnectScreenAccess) screen;
 
+        if (P2pEndpoint.isTcpAddress(raw)) {
+            connectTcp(screen, access, minecraft, raw, serverData, transferState);
+            return;
+        }
         if (P2pEndpoint.isUdpAddress(raw)) {
             connectDirect(screen, access, minecraft, raw, serverData, transferState);
             return;
@@ -101,6 +105,27 @@ public class ConnectScreenMixin {
         }));
     }
 
+    /**
+     * {@code tcp:<secret>}: ask the rendezvous for the server's public IPv6 and
+     * hand that real address to vanilla, so the connection is a plain TCP one
+     * with no tunnel, no bridge and no extra encryption.
+     */
+    private static void connectTcp(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
+                                   String raw, ServerData serverData, TransferState transferState) {
+        String secret = P2pEndpoint.tcpSecret(raw);
+        P2pEndpoint.resolveTcp(secret).whenComplete((target, error) -> minecraft.execute(() -> {
+            if (minecraft.gui.screen() != screen) {
+                return;
+            }
+            if (error != null || target == null) {
+                failLikeVanilla(access, minecraft, unwrap(error));
+                return;
+            }
+            P2pEndpoint.setConnectingLabel(screen, "IPv6 Direct");
+            access.mcP2p$invokeConnect(minecraft,
+                    new ServerAddress(target.getHostString(), target.getPort()), serverData, transferState);
+        }));
+    }
     private static void connectDirect(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
                                       String raw, ServerData serverData, TransferState transferState) {
         InetSocketAddress target = P2pEndpoint.udpTarget(raw);

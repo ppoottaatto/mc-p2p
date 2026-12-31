@@ -26,6 +26,7 @@ public final class Addresses {
 
     private static final String P2P_PREFIX = HOST + ":";
     private static final String UDP_PREFIX = "udp:";
+    private static final String TCP_PREFIX = "tcp:";
 
     private Addresses() {
     }
@@ -53,9 +54,30 @@ public final class Addresses {
                 && value.regionMatches(true, 0, UDP_PREFIX, 0, UDP_PREFIX.length());
     }
 
+    /**
+     * True for {@code tcp:<secret>}: ask the rendezvous for the server's public
+     * IPv6 address and then connect to it with a plain TCP connection.
+     */
+    public static boolean isTcp(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String value = raw.trim();
+        return value.length() > TCP_PREFIX.length()
+                && value.regionMatches(true, 0, TCP_PREFIX, 0, TCP_PREFIX.length());
+    }
+
+    /** Secret of a {@code tcp:} address, or "" when there is none. */
+    public static String tcpSecret(String raw) {
+        if (!isTcp(raw)) {
+            return "";
+        }
+        return raw.trim().substring(TCP_PREFIX.length()).trim();
+    }
+
     /** True for any address the mod intercepts. */
     public static boolean isVirtual(String raw) {
-        return isP2p(raw) || isUdp(raw);
+        return isP2p(raw) || isUdp(raw) || isTcp(raw);
     }
 
     /** Secret carried by a p2p address, or fallback. */
