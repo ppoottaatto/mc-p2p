@@ -75,8 +75,14 @@ public final class ServerCard {
             int warmed = 0;
             for (int i = 0; i < list.size(); i++) {
                 ServerData data = list.get(i);
-                if (data != null && P2pEndpoint.isP2pAddress(data.ip)) {
+                if (data == null || data.ip == null) {
+                    continue;
+                }
+                if (P2pEndpoint.isP2pAddress(data.ip)) {
                     P2pEndpoint.warmUp(P2pEndpoint.pskFrom(data.ip));
+                    warmed++;
+                } else if (P2pEndpoint.isTcpAddress(data.ip)) {
+                    P2pEndpoint.warmTcp(P2pEndpoint.tcpSecret(data.ip));
                     warmed++;
                 }
             }

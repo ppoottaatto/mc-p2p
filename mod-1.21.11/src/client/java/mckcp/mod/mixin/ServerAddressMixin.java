@@ -29,6 +29,17 @@ public class ServerAddressMixin {
             cir.setReturnValue(new ServerAddress("127.0.0.1", P2pEndpoint.portFor(P2pEndpoint.pskFrom(address))));
             return;
         }
+        if (P2pEndpoint.isTcpAddress(address)) {
+            // Ask the rendezvous for the server IPv6; until it is known the
+            // entry simply shows as offline.
+            InetSocketAddress target = P2pEndpoint.tcpTarget(P2pEndpoint.tcpSecret(address));
+            if (target != null) {
+                cir.setReturnValue(new ServerAddress(target.getHostString(), target.getPort()));
+            } else {
+                cir.setReturnValue(new ServerAddress("127.0.0.1", mckcp.net.Addresses.UNREACHABLE_PORT));
+            }
+            return;
+        }
         if (P2pEndpoint.isUdpAddress(address)) {
             InetSocketAddress target = P2pEndpoint.udpTarget(address);
             int port = target == null
