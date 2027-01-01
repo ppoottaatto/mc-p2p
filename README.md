@@ -63,14 +63,14 @@ public ipv6       : 2408:8215:...:f65
 
 ## 下载
 
-模组有两个构建：`tuberl-1.0.1+mc26.3fabric.jar`（Minecraft 26.3 / Java 25）和
-`tuberl-1.0.1+mc1.21.11fabric.jar`（Minecraft 1.21.11 / Java 21），功能完全一致。
+模组有两个构建：`tuberl-1.1.0+mc26.3fabric.jar`（Minecraft 26.3 / Java 25）和
+`tuberl-1.1.0+mc1.21.11fabric.jar`（Minecraft 1.21.11 / Java 21），功能完全一致。
 
 预编译产物在 [Releases](https://github.com/ppoottaatto/tuberl/releases)：服务端转发程序与模组 jar 在同一个 release 里。
 国内网络可以用镜像下载模组：
 
 ```
-https://v6.gh-proxy.org/https://github.com/ppoottaatto/tuberl/releases/download/v1.0.0/tuberl-1.0.0.jar
+https://v6.gh-proxy.org/https://github.com/ppoottaatto/tuberl/releases/download/v1.1.0/tuberl-1.1.0+mc26.3fabric.jar
 ```
 
 ## 快速开始
@@ -86,6 +86,12 @@ tuberld.exe -port 25565 -psk "换成随机串"
   - `-port-udp 25566` → UDP 25566，Minecraft 25565，不监听 TCP
   - `-port 25566 -port-mc 25567` → UDP 25566，Minecraft 25567
 - `-port-tcp` 额外监听一个 TCP 端口并把字节原样转给 Minecraft 服务器（不加这个参数就完全不监听 TCP）：
+
+- `-proxy-protocol` 让服务端看到玩家真实 IP 而不是 `127.0.0.1`：隧道在转发时先写一行 PROXY protocol，
+  地址来自客户端自己做的 STUN 探测（隧道本身看不到，frpc 会改写源地址）。默认关闭；
+  打开时服务端也要开 PROXY protocol（Paper/Leaf：`proxies.proxy-protocol: true`），
+  并且此时所有连接都必须带这行头，所以服务端不要再让别的来源直连。
+  客户端 STUN 结果缓存 5 分钟，只有首次连接多一个往返；STUN 全部失败时隧道退回普通转发，不会报错。
   `-port 25566 -port-mc 25567 -port-tcp 25566` 就是 UDP 走隧道、TCP 走原版直连并存。
 - `-psk` 是可选的：不写就只服务匿名直连；写了则 rendezvous 与 `p2p:` 客户端也能用。
 - 加了 `-psk-only` 就只接受带密钥的客户端，匿名直连一律拒绝。
@@ -109,7 +115,7 @@ tuberld.exe -check-psk -psk "候选密码"
 
 ### 2. 客户端
 
-把 `tuberl-1.0.0.jar` 丢进 `mods/`（Fabric Loader ≥ 0.20.1，Java 25，
+把 `tuberl-1.1.0+mc26.3fabric.jar` 丢进 `mods/`（Fabric Loader ≥ 0.20.1，Java 25，
 **不需要 Fabric API**）。
 
 服务器列表来自 jar 里的 `tuberl.txt`：**一行一个服务器**，用任意压缩软件打开 jar

@@ -119,10 +119,28 @@ public final class Proto {
 
     /** Builds a HELLO body: mode, client nonce, MAC or public key. */
     public static byte[] appendHello(byte mode, byte[] nonce, byte[] data) {
-        byte[] out = new byte[1 + nonce.length + data.length];
+        return appendHello(mode, nonce, data, "");
+    }
+
+    /**
+     * Builds a HELLO body that also carries the public address the client believes
+     * it has. The tunnel cannot see it (the forwarder rewrites the source), so it
+     * has to come from here. An empty address keeps the original 49 byte form.
+     */
+    public static byte[] appendHello(byte mode, byte[] nonce, byte[] data, String clientAddress) {
+        byte[] address = clientAddress == null ? new byte[0] : clientAddress.getBytes(StandardCharsets.UTF_8);
+        boolean withAddress = address.length > 0 && address.length < 64;
+        int size = 1 + nonce.length + data.length + (withAddress ? 2 + address.length : 0);
+        byte[] out = new byte[size];
         out[0] = mode;
         System.arraycopy(nonce, 0, out, 1, nonce.length);
         System.arraycopy(data, 0, out, 1 + nonce.length, data.length);
+        if (withAddress) {
+            int at = 1 + nonce.length + data.length;
+            out[at] = 0x01;
+            out[at + 1] = (byte) address.length;
+            System.arraycopy(address, 0, out, at + 2, address.length);
+        }
         return out;
     }
 

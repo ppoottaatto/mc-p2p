@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,10 @@ type Config struct {
 	// PSKOnly rejects anonymous direct connections, so only clients that know
 	// the secret can use the tunnel.
 	PSKOnly bool
+	// ProxyProtocol prepends a PROXY protocol header carrying the address the
+	// client reported, so the Minecraft server sees the player instead of
+	// 127.0.0.1. Off by default.
+	ProxyProtocol bool
 	// STUN servers used to learn the public UDP endpoint.
 	STUN []string
 	// Rendezvous is the ntfy compatible base URL, empty disables it.
@@ -672,6 +677,16 @@ func (s *Server) handleHello(pkt proto.Packet, from *net.UDPAddr) {
 	if tc, ok := tcp.(*net.TCPConn); ok {
 		tc.SetNoDelay(true)
 	}
+	if s.cfg.ProxyProtocol && hello.ClientAddr != "" {
+		if header := proxyHeader(hello.ClientAddr, s.cfg.Target); header != "" {
+			if _, err := tcp.Write([]byte(header)); err != nil {
+				s.logf("cannot send proxy header for conv %08x: %v", pkt.Conv, err)
+				tcp.Close()
+				return
+			}
+			s.logf("conv %08x reports %s", pkt.Conv, hello.ClientAddr)
+		}
+	}
 
 	nonceS := proto.Rand(16)
 	sess := &session{
@@ -849,4 +864,30 @@ func redact(endpoint string) string {
 		return fmt.Sprintf("%s**:%s", host[:min(6, len(host))], port)
 	}
 	return fmt.Sprintf("host-%d:%s", len(host)%97, port)
+}
+
+// proxyHeader builds a PROXY protocol v1 line for the reported client address.
+// It returns "" when the address cannot be used, so the connection falls back to
+// the plain (unforwarded) behaviour instead of failing.
+func proxyHeader(clientAddr, target string) string {
+	host, port, err := net.SplitHostPort(clientAddr)
+	if err != nil {
+		host, port = clientAddr, "0"
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return ""
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		port = "0"
+	}
+	dstHost, dstPort, err := net.SplitHostPort(target)
+	if err != nil {
+		dstHost, dstPort = target, "0"
+	}
+	family := "TCP4"
+	if ip.To4() == nil {
+		family = "TCP6"
+	}
+	return "PROXY " + family + " " + ip.String() + " " + dstHost + " " + port + " " + dstPort + "\r\n"
 }

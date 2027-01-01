@@ -129,14 +129,23 @@ type Hello struct {
 	Mode  byte
 	Nonce []byte
 	Data  []byte // HMAC in ModePSK, X25519 public key in ModeECDH
+	// ClientAddr is the public "ip:port" the client believes it has, when it
+	// reported one. It can only come from the client: a tunnel in front of the
+	// server rewrites the source address, so the server cannot see it.
+	ClientAddr string
 }
 
-// AppendHello builds a HELLO body.
-func AppendHello(mode byte, nonce, data []byte) []byte {
-	out := make([]byte, 0, 1+len(nonce)+len(data))
+// AppendHello builds a HELLO body. An empty clientAddr keeps the 49 byte form,
+// so older servers and clients keep working.
+func AppendHello(mode byte, nonce, data []byte, clientAddr string) []byte {
+	out := make([]byte, 0, 2+1+len(nonce)+len(data)+len(clientAddr))
 	out = append(out, mode)
 	out = append(out, nonce...)
 	out = append(out, data...)
+	if clientAddr != "" && len(clientAddr) < 64 {
+		out = append(out, 0x01, byte(len(clientAddr)))
+		out = append(out, clientAddr...)
+	}
 	return out
 }
 
@@ -144,7 +153,13 @@ func AppendHello(mode byte, nonce, data []byte) []byte {
 // which carried the MAC directly after the nonce.
 func ParseHello(body []byte) (Hello, bool) {
 	if len(body) >= 1+16+32 {
-		return Hello{Mode: body[0], Nonce: body[1:17], Data: body[17 : 1+16+32]}, true
+		hello := Hello{Mode: body[0], Nonce: body[1:17], Data: body[17 : 1+16+32]}
+		if rest := body[49:]; len(rest) >= 2 && rest[0] == 0x01 && int(rest[1])+2 <= len(rest) {
+			if addr := string(rest[2 : 2+int(rest[1])]); net.ParseIP(hostPart(addr)) != nil {
+				hello.ClientAddr = addr
+			}
+		}
+		return hello, true
 	}
 	if len(body) >= 48 {
 		return Hello{Mode: ModePSK, Nonce: body[0:16], Data: body[16:48]}, true
@@ -304,4 +319,12 @@ func ParseEndpoint(s string) (*net.UDPAddr, error) {
 		return nil, fmt.Errorf("proto: bad port %q", portStr)
 	}
 	return net.ResolveUDPAddr("udp", net.JoinHostPort(host, strconv.Itoa(port)))
+}
+
+// hostPart strips the port from "host:port", tolerating "[v6]:port".
+func hostPart(endpoint string) string {
+	if host, _, err := net.SplitHostPort(endpoint); err == nil {
+		return host
+	}
+	return endpoint
 }

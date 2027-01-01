@@ -20,7 +20,7 @@ import (
 )
 
 // Version of the forwarder; bumped together with the mod release.
-const Version = "1.0.1"
+const Version = "1.1.0"
 
 func main() {
 	var (
@@ -30,6 +30,7 @@ func main() {
 		portTCP    = flag.Int("port-tcp", 0, "also listen on this TCP port and forward raw bytes (disabled when 0)")
 		psk        = flag.String("psk", os.Getenv("TUBERL_PSK"), "shared secret for rendezvous clients (optional)")
 		pskOnly    = flag.Bool("psk-only", false, "reject direct clients that cannot present the shared secret")
+		proxyProto = flag.Bool("proxy-protocol", false, "send a PROXY protocol header with the address the client reported, so the Minecraft server sees the player instead of 127.0.0.1")
 		stunList   = flag.String("stun", "stun.miwifi.com:3478,stun.chat.bilibili.com:3478,stun.cloudflare.com:3478", "comma separated STUN servers")
 		rendezvous = flag.String("rendezvous", "mqtt://broker.emqx.io:1883,mqtt://test.mosquitto.org:1883,https://ntfy.sh", "comma separated rendezvous transports (mqtt://host:1883 or https://ntfy.host), 'off' to disable")
 		peer       = flag.String("peer", "", "static peer endpoint to punch (host:port)")
@@ -111,6 +112,7 @@ func main() {
 		Target:          targetAddr,
 		PSK:             *psk,
 		PSKOnly:         *pskOnly,
+		ProxyProtocol:   *proxyProto,
 		STUN:            servers,
 		Rendezvous:      rendezvousSpec,
 		Peer:            *peer,

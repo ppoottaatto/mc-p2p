@@ -188,9 +188,9 @@ func (c *Client) sendHello(ch *clientChannel) error {
 			}
 			ch.eph = eph
 		}
-		body = proto.AppendHello(proto.ModeECDH, ch.nonceC, ch.eph.Public())
+		body = proto.AppendHello(proto.ModeECDH, ch.nonceC, ch.eph.Public(), "")
 	} else {
-		body = proto.AppendHello(proto.ModePSK, ch.nonceC, proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC))
+		body = proto.AppendHello(proto.ModePSK, ch.nonceC, proto.HelloMAC(c.cfg.PSK, ch.conv, ch.nonceC), "")
 	}
 	buf := proto.AppendHeader(nil, proto.TypeHello, ch.conv, 0)
 	buf = append(buf, body...)

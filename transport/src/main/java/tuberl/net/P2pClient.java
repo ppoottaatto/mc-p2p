@@ -64,6 +64,10 @@ public final class P2pClient implements Closeable {
     private volatile boolean peerSettled;
     private volatile boolean handshakeSucceeded;
     private volatile InetSocketAddress publicEndpoint;
+    /** "ip:port" the server should see; empty when STUN did not answer. */
+    private String reportedAddress = "";
+    private static volatile String cachedPublicAddress = "";
+    private static volatile long cachedPublicAt = 0L;
     private volatile String publicEndpoint6 = "";
     private volatile boolean running = true;
 
@@ -90,6 +94,7 @@ public final class P2pClient implements Closeable {
         client.peer = peer;
         client.peerSettled = true;
         client.candidates.add(peer);
+        client.reportedAddress = discoverReportedAddress(client.socket);
         client.startLoops();
         return client;
     }
@@ -142,6 +147,7 @@ public final class P2pClient implements Closeable {
 
     private void runEstablish(String[] rendezvousSpecs, long timeoutMs) throws IOException {
         publicEndpoint = discoverPublic();
+        reportedAddress = publicEndpoint == null ? "" : Addresses.format(publicEndpoint);
         publicEndpoint6 = localIPv6Endpoint(socket.getLocalPort());
         startLoops();
 
@@ -250,6 +256,33 @@ public final class P2pClient implements Closeable {
         return Collections.unmodifiableList(candidates);
     }
 
+    /**
+     * One bounded STUN round trip so the server can learn the client address.
+     * Cached for five minutes: only the first connection of a session pays the
+     * extra round trip. Returns "" when no STUN server answers, in which case
+     * the tunnel simply cannot forward the address.
+     */
+    private static String discoverReportedAddress(java.net.DatagramSocket socket) {
+        long now = System.currentTimeMillis();
+        if (now - cachedPublicAt < 300_000L && !cachedPublicAddress.isEmpty()) {
+            return cachedPublicAddress;
+        }
+        for (String server : Stun.SERVERS) {
+            InetSocketAddress found;
+            try {
+                found = Stun.discover(socket, server, 400);
+            } catch (java.io.IOException error) {
+                continue;
+            }
+            if (found != null) {
+                cachedPublicAddress = Addresses.format(found);
+                cachedPublicAt = now;
+                return cachedPublicAddress;
+            }
+        }
+        return "";
+    }
+
     private InetSocketAddress discoverPublic() {
         for (String server : Stun.SERVERS) {
             try {
@@ -317,7 +350,7 @@ public final class P2pClient implements Closeable {
         byte[] body;
         if (channel.authenticated) {
             body = Proto.appendHello(Proto.MODE_PSK, channel.nonceC,
-                    Proto.helloMac(psk, channel.conv, channel.nonceC));
+                    Proto.helloMac(psk, channel.conv, channel.nonceC), reportedAddress);
         } else {
             // No secret to prove: offer an ephemeral X25519 key instead, the
             // same way the vanilla client negotiates its session key.
