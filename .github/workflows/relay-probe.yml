@@ -1,0 +1,25 @@
+name: relay probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    name: probe ${{ matrix.slot }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [a, b]
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: wait so both slots probe at the same time
+        run: sleep 15
+
+      - name: probe the relay
+        run: node tools/relay-probe.mjs
