@@ -83,6 +83,12 @@ async function main() {
     expression, returnByValue: true, awaitPromise: true,
   }))?.result?.value;
 
+  await new Promise((r) => setTimeout(r, 5000));
+  console.log('title=' + JSON.stringify(await evaluate('document.title')));
+  console.log('url=' + JSON.stringify(await evaluate('location.href')));
+  console.log('htmlLen=' + JSON.stringify(await evaluate('document.documentElement ? document.documentElement.outerHTML.length : -1')));
+  console.log('bodyText=' + JSON.stringify(await evaluate('document.body ? document.body.innerText.slice(0, 160) : "no body"')));
+
   const seen = [];
   for (let i = 0; i < 12; i++) {
     await new Promise((r) => setTimeout(r, 3000));
