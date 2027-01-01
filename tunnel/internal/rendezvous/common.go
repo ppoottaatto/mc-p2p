@@ -50,13 +50,13 @@ type Transport interface {
 
 // topicFor derives the rendezvous topic from the shared secret.
 func topicFor(psk string) string {
-	sum := sha256.Sum256([]byte("mc-p2p-topic-v1|" + psk))
-	return "mc-p2p-" + hex.EncodeToString(sum[:])[:20]
+	sum := sha256.Sum256([]byte("tuberl-topic-v1|" + psk))
+	return "tuberl-" + hex.EncodeToString(sum[:])[:20]
 }
 
 // keyFor derives the payload encryption key from the shared secret.
 func keyFor(psk string) cipher.AEAD {
-	sum := sha256.Sum256([]byte("mc-p2p-rendezvous-v1|" + psk))
+	sum := sha256.Sum256([]byte("tuberl-rendezvous-v1|" + psk))
 	block, err := aes.NewCipher(sum[:16])
 	if err != nil {
 		panic(err)

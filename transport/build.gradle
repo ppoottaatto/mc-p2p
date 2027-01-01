@@ -41,6 +41,6 @@ tasks.register('cliJar', Jar) {
 	archiveClassifier = 'cli'
 	from sourceSets.main.output
 	manifest {
-		attributes 'Main-Class': 'mckcp.tools.BridgeMain'
+		attributes 'Main-Class': 'tuberl.tools.BridgeMain'
 	}
 }

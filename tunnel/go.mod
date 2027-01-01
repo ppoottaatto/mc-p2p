@@ -1,3 +1,3 @@
-module github.com/ppoottaatto/mc-p2p/tunnel
+module github.com/ppoottaatto/tuberl/tunnel
 
 go 1.25

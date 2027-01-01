@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/kcp"
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/proto"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/kcp"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/proto"
 )
 
 // ClientConfig configures the client side tunnel.

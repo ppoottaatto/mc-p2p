@@ -49,25 +49,25 @@
 
 ```powershell
 # 只用自建 broker
-mckcp.exe -port 25565 -psk "随机串" -rendezvous "mqtt://自建地址:1883"
+tuberld.exe -port 25565 -psk "随机串" -rendezvous "mqtt://自建地址:1883"
 
 # 混着用
-mckcp.exe ... -rendezvous "mqtt://自建地址:1883,https://ntfy.sh"
+tuberld.exe ... -rendezvous "mqtt://自建地址:1883,https://ntfy.sh"
 
 # 完全关掉（只能用 -peer 静态对端）
-mckcp.exe ... -rendezvous off -peer 1.2.3.4:50000
+tuberld.exe ... -rendezvous off -peer 1.2.3.4:50000
 ```
 
 **模组**：改一个常量再重新编译。
 
 ```java
-// transport/src/main/java/mckcp/net/Rendezvous.java
+// transport/src/main/java/tuberld/net/Rendezvous.java
 String[] DEFAULT_SPECS = {
         "mqtt://自建地址:1883",
 };
 ```
 
-（`mod/src/client/java/mckcp/mod/P2pEndpoint.java` 里的 `RENDEZVOUS` 直接引用这个数组。）
+（`mod/src/client/java/tuberld/mod/P2pEndpoint.java` 里的 `RENDEZVOUS` 直接引用这个数组。）
 
 ### 自建最省事的做法
 

@@ -35,7 +35,7 @@ jobs:
             goarch=${target#*/}
             ext=""
             if [ "$goos" = "windows" ]; then ext=".exe"; fi
-            for cmd in mckcp mkclient mcping mcecho mcrtt mkprobe mkcheck; do
+            for cmd in tuberld tuberl-client tuberl-ping tuberl-echo tuberl-rtt tuberl-probe tuberl-check; do
               GOOS=$goos GOARCH=$goarch CGO_ENABLED=0 \
                 go build -trimpath -ldflags "-s -w" \
                 -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"
@@ -126,22 +126,22 @@ jobs:
       - name: build go tools
         working-directory: tunnel
         run: |
-          go build -o /tmp/mcecho ./cmd/mcecho
-          go build -o /tmp/mckcp ./cmd/mckcp
+          go build -o /tmp/tuberl-echo ./cmd/tuberl-echo
+          go build -o /tmp/tuberld ./cmd/tuberld
 
       - name: java client over go tunnel
         run: |
           set -eu
-          /tmp/mcecho -listen 127.0.0.1:26002 &
-          /tmp/mckcp -port 26002 -psk ci-test -stun off -rendezvous off &
+          /tmp/tuberl-echo -listen 127.0.0.1:26002 &
+          /tmp/tuberld -port 26002 -psk ci-test -stun off -rendezvous off &
           sleep 2
           JAR=$(ls transport/build/libs/*cli.jar)
-          java -cp "$JAR" mckcp.tools.BridgeMain --server 127.0.0.1:26002 --psk ci-test > /tmp/bridge.log 2>&1 &
+          java -cp "$JAR" tuberl.tools.BridgeMain --server 127.0.0.1:26002 --psk ci-test > /tmp/bridge.log 2>&1 &
           sleep 3
           cat /tmp/bridge.log
           PORT=$(sed -n 's/^BRIDGE \([0-9]*\)$/\1/p' /tmp/bridge.log | head -n1)
           test -n "$PORT"
-          java -cp "$JAR" mckcp.tools.SelfTest 127.0.0.1 "$PORT" 262144 | tee /tmp/selftest.log
+          java -cp "$JAR" tuberl.tools.SelfTest 127.0.0.1 "$PORT" 262144 | tee /tmp/selftest.log
           grep -q "equal=true" /tmp/selftest.log
-          java -cp "$JAR" mckcp.tools.SelfTest 127.0.0.1 "$PORT" 65536 | tee /tmp/selftest2.log
+          java -cp "$JAR" tuberl.tools.SelfTest 127.0.0.1 "$PORT" 65536 | tee /tmp/selftest2.log
           grep -q "equal=true" /tmp/selftest2.log

@@ -1,4 +1,4 @@
-// Package proto defines the mc-p2p wire format: a 16 byte header, a PSK
+// Package proto defines the tuberl wire format: a 16 byte header, a PSK
 // authenticated handshake and AES-GCM protected KCP payloads.
 //
 // Every datagram looks like:
@@ -56,7 +56,7 @@ const (
 var (
 	// ErrShort is returned for truncated datagrams.
 	ErrShort = errors.New("proto: short datagram")
-	// ErrMagic is returned for datagrams that are not mc-p2p traffic.
+	// ErrMagic is returned for datagrams that are not tuberl traffic.
 	ErrMagic = errors.New("proto: bad magic")
 	// ErrAuth is returned when authentication fails.
 	ErrAuth = errors.New("proto: authentication failed")
@@ -102,7 +102,7 @@ func Parse(b []byte) (Packet, error) {
 
 // PSKKey derives the 32 byte root key from the shared passphrase.
 func PSKKey(psk string) []byte {
-	h := sha256.Sum256([]byte("mc-p2p-psk-v1|" + psk))
+	h := sha256.Sum256([]byte("tuberl-psk-v1|" + psk))
 	return h[:]
 }
 

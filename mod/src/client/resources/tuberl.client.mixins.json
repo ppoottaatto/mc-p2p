@@ -1,0 +1,17 @@
+{
+	"required": true,
+	"package": "tuberl.mod.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"ConnectScreenAccess",
+		"ConnectScreenMixin",
+		"MinecraftTickMixin",
+		"ServerAddressMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

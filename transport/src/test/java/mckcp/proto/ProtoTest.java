@@ -1,4 +1,4 @@
-package mckcp.proto;
+package tuberl.proto;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

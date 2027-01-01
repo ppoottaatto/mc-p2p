@@ -27,7 +27,7 @@ Minecraft 客户端
                                         │
                                    UDP :25565
                                         ▼
-                                   mckcp（Go）
+                                   tuberld（Go）
                                         │  按 conv 分发 → AES-GCM 解密 → Kcp(conv)
                                         ▼
                                    KcpStream(conv) → 两条拷贝线程
@@ -38,7 +38,7 @@ Minecraft 客户端
 ```
 
 两侧的 `Kcp` 是同一套逻辑的两份实现（`tunnel/internal/kcp/kcp.go` 与
-`transport/src/main/java/mckcp/kcp/Kcp.java`），方法名一一对应，CI 里的 interop job 会用真实
+`transport/src/main/java/tuberld/kcp/Kcp.java`），方法名一一对应，CI 里的 interop job 会用真实
 数据把两边对接起来验证。
 
 ## 为什么是「回环 TCP + 字节搬运」而不是自定义 Netty Channel
@@ -78,7 +78,7 @@ Minecraft 客户端
 地址里的密码（`p2p:<密码>`）是连接时读取的，所以改密码不需要重新编译；
 `bridge` 按密码缓存，密码一变就会重建整条路径。
 
-密码的默认值放在 jar 根目录的 `mc-p2p.txt` 里（注释以 `#` 开头，第一个非空非注释行是密码），
+密码的默认值放在 jar 根目录的 `tuberl.txt` 里（注释以 `#` 开头，第一个非空非注释行是密码），
 运行时用 `Class.getResourceAsStream` 读取一次并缓存。文件为空 → 不自动创建服务器卡片，
 用户自己加 `p2p:<密码>` 或 `udp:<主机>:<端口>`。这样发布出去的 jar 不需要重编译就能改密码。
 
@@ -86,17 +86,17 @@ Minecraft 客户端
 
 | 类 | 职责 |
 | --- | --- |
-| `mckcp.kcp.Kcp` | KCP 协议状态机（与 Go 版逐方法对应） |
-| `mckcp.kcp.KcpStream` | 把 KCP 消息拼成字节流；写侧背压，读侧阻塞 |
-| `mckcp.proto.Proto` | 16 字节外层头、HMAC 握手、AES-GCM 加解密 |
-| `mckcp.net.Stun` | RFC 5389 Binding Request / XOR-MAPPED-ADDRESS |
-| `mckcp.net.Addresses` | 两种虚拟地址的解析：`p2p[:密码]` 与 `udp:主机:端口[#密码]` |
-| `mckcp.net.Rendezvous` | 地址交换的接口、topic/密钥派生、密文载荷编解码 |
-| `mckcp.net.MqttRendezvous` | MQTT 3.1.1 传输（retained 消息） |
-| `mckcp.net.NtfyRendezvous` | ntfy 传输（HTTP 发布/订阅） |
-| `mckcp.net.RendezvousManager` | 并行跑多个传输，汇总到一个队列 |
-| `mckcp.net.P2pClient` | 双栈 UDP socket、多候选地址打洞、握手、通道管理、收包循环、5 ms 定时器 |
-| `mckcp.net.LoopbackBridge` | 回环 TCP 监听 ↔ KCP 通道 |
+| `tuberl.kcp.Kcp` | KCP 协议状态机（与 Go 版逐方法对应） |
+| `tuberl.kcp.KcpStream` | 把 KCP 消息拼成字节流；写侧背压，读侧阻塞 |
+| `tuberl.proto.Proto` | 16 字节外层头、HMAC 握手、AES-GCM 加解密 |
+| `tuberl.net.Stun` | RFC 5389 Binding Request / XOR-MAPPED-ADDRESS |
+| `tuberl.net.Addresses` | 两种虚拟地址的解析：`p2p[:密码]` 与 `udp:主机:端口[#密码]` |
+| `tuberl.net.Rendezvous` | 地址交换的接口、topic/密钥派生、密文载荷编解码 |
+| `tuberl.net.MqttRendezvous` | MQTT 3.1.1 传输（retained 消息） |
+| `tuberl.net.NtfyRendezvous` | ntfy 传输（HTTP 发布/订阅） |
+| `tuberl.net.RendezvousManager` | 并行跑多个传输，汇总到一个队列 |
+| `tuberl.net.P2pClient` | 双栈 UDP socket、多候选地址打洞、握手、通道管理、收包循环、5 ms 定时器 |
+| `tuberl.net.LoopbackBridge` | 回环 TCP 监听 ↔ KCP 通道 |
 
 没有第三方依赖，也不引用任何 Minecraft 类，所以可以在 CI 里单独跑单元测试和互通测试。
 

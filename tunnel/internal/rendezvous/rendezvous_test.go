@@ -39,7 +39,7 @@ func TestMQTTString(t *testing.T) {
 }
 
 func TestReadPublishPacket(t *testing.T) {
-	topic := "mc-p2p-abc/cli"
+	topic := "tuberl-abc/cli"
 	payload := []byte("hello")
 
 	body := mqttPayloadPublish(topic, payload)

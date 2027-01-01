@@ -58,7 +58,7 @@ func newMQTT(addr, psk string) (Transport, error) {
 	return &mqttTransport{
 		addr:     addr,
 		topic:    topicFor(psk),
-		clientID: "mc-p2p-" + hex.EncodeToString(id),
+		clientID: "tuberl-" + hex.EncodeToString(id),
 		aead:     keyFor(psk),
 		out:      make(chan Message, 16),
 		stop:     make(chan struct{}),

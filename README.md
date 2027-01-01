@@ -1,4 +1,4 @@
-# mc-p2p
+# tuberl
 
 把 Minecraft Java 服务端的 **TCP 字节流原样**装进 **UDP + KCP**，再用 **P2P 打洞**让外部玩家直接连进来。
 数据不经过任何中转服务器。
@@ -7,13 +7,13 @@
 临时联机环境。
 
 ```
- Minecraft 客户端 (Fabric + mc-p2p 模组)                     服务端所在网络
+ Minecraft 客户端 (Fabric + tuberl 模组)                     服务端所在网络
  ┌──────────────────────────────┐                    ┌──────────────────────────────┐
  │ 原版连接逻辑（完全没改）      │                    │  Minecraft 服务端             │
  │   TCP 127.0.0.1:<临时端口>   │                    │   TCP 0.0.0.0:25565          │
  │            ▲                 │                    │            ▲                 │
  │            │ 普通 TCP         │                    │            │ 普通 TCP         │
- │   LoopbackBridge（本机回环）  │                    │   mckcp（UDP→TCP 转发）       │
+ │   LoopbackBridge（本机回环）  │                    │   tuberld（UDP→TCP 转发）       │
  │            │                 │                    │            │                 │
  │   KCP(conv) + AES-GCM        │                    │   KCP(conv) + AES-GCM        │
  └────────────┼─────────────────┘                    └────────────┼─────────────────┘
@@ -24,7 +24,7 @@
 
 ## 一句话原理
 
-- **服务端** `mckcp`：监听 UDP 25565，终结 KCP；每来一个经过认证的通道，就向
+- **服务端** `tuberld`：监听 UDP 25565，终结 KCP；每来一个经过认证的通道，就向
   `127.0.0.1:25565` 开一条 TCP 连接，两个方向**原样搬运字节**，不解析、不改写任何一个字节。
 - **客户端** 模组：在本机回环上开一个 TCP 监听端口，Minecraft 用**原版逻辑**连到它；
   模组把这根 TCP 连接塞进一条 KCP 通道，走打洞好的 UDP 路径送到服务端。
@@ -44,7 +44,7 @@
 ## 先自检网络
 
 ```powershell
-mkcheck.exe
+tuberl-check.exe
 ```
 
 它用同一个本地 UDP socket 分别询问两个 STUN 服务器，比较返回的公网端点：
@@ -63,14 +63,14 @@ public ipv6       : 2408:8215:...:f65
 
 ## 下载
 
-模组有两个构建：`mc-p2p-1.0.1+mc26.3fabric.jar`（Minecraft 26.3 / Java 25）和
-`mc-p2p-1.0.1+mc1.21.11fabric.jar`（Minecraft 1.21.11 / Java 21），功能完全一致。
+模组有两个构建：`tuberl-1.0.1+mc26.3fabric.jar`（Minecraft 26.3 / Java 25）和
+`tuberl-1.0.1+mc1.21.11fabric.jar`（Minecraft 1.21.11 / Java 21），功能完全一致。
 
-预编译产物在 [Releases](https://github.com/ppoottaatto/mc-p2p/releases)：服务端转发程序与模组 jar 在同一个 release 里。
+预编译产物在 [Releases](https://github.com/ppoottaatto/tuberl/releases)：服务端转发程序与模组 jar 在同一个 release 里。
 国内网络可以用镜像下载模组：
 
 ```
-https://v6.gh-proxy.org/https://github.com/ppoottaatto/mc-p2p/releases/download/v1.0.0/mc-p2p-1.0.0.jar
+https://v6.gh-proxy.org/https://github.com/ppoottaatto/tuberl/releases/download/v1.0.0/tuberl-1.0.0.jar
 ```
 
 ## 快速开始
@@ -78,7 +78,7 @@ https://v6.gh-proxy.org/https://github.com/ppoottaatto/mc-p2p/releases/download/
 ### 1. 服务端所在机器
 
 ```powershell
-mckcp.exe -port 25565 -psk "换成随机串"
+tuberld.exe -port 25565 -psk "换成随机串"
 ```
 
 - `-port` 是默认值来源：**UDP 监听端口**和 **Minecraft 的 TCP 端口**都默认取它，缺省 25565。
@@ -100,7 +100,7 @@ rendezvous 的 topic 由密码派生，**两个服务端用同一个密码会互
 客户端可能被送到错误的机器。程序做了两层检测：
 
 ```powershell
-mckcp.exe -check-psk -psk "候选密码"
+tuberld.exe -check-psk -psk "候选密码"
 # 退出码 0 = 没人用，3 = 已被占用（会列出对方的端点与实例号）
 ```
 
@@ -109,10 +109,10 @@ mckcp.exe -check-psk -psk "候选密码"
 
 ### 2. 客户端
 
-把 `mc-p2p-1.0.0.jar` 丢进 `mods/`（Fabric Loader ≥ 0.20.1，Java 25，
+把 `tuberl-1.0.0.jar` 丢进 `mods/`（Fabric Loader ≥ 0.20.1，Java 25，
 **不需要 Fabric API**）。
 
-服务器列表来自 jar 里的 `mc-p2p.txt`：**一行一个服务器**，用任意压缩软件打开 jar
+服务器列表来自 jar 里的 `tuberl.txt`：**一行一个服务器**，用任意压缩软件打开 jar
 编辑它、存回去、重启游戏即可，**不用重新编译**。示例：
 
 ```
@@ -168,7 +168,7 @@ mc.example.com
 
 ### 5. 改密码
 
-密码写在地址里（`p2p:密码`），改 jar 里的 `mc-p2p.txt` 对应那一行、或者直接在游戏里
+密码写在地址里（`p2p:密码`），改 jar 里的 `tuberl.txt` 对应那一行、或者直接在游戏里
 编辑那张卡片都可以，不需要重新编译。
 
 服务端 `-psk` 与客户端地址里的那一段保持一致即可。两边都用匿名直连（`udp:`）时可以完全不用密码。
@@ -193,8 +193,8 @@ cd tunnel && go test ./...
 | 项目 | 方式 | 结果 |
 | --- | --- | --- |
 | 状态查询（直连） | Mojang 官方 26.3 服务端 | `{"version":{"name":"26.3","protocol":777},...}` |
-| 状态查询（经隧道） | Go 客户端 → `mckcp` | 同样的 JSON，往返 7.3 ms |
-| 状态查询（经 Java 传输层） | `P2pClient` → `mckcp` | 同样的 JSON，热态 7.8 ms（首次 69 ms 是 JVM 预热） |
+| 状态查询（经隧道） | Go 客户端 → `tuberld` | 同样的 JSON，往返 7.3 ms |
+| 状态查询（经 Java 传输层） | `P2pClient` → `tuberld` | 同样的 JSON，热态 7.8 ms（首次 69 ms 是 JVM 预热） |
 | 数据面 | Java ↔ Go 互传 256 KB | 逐字节一致，173 ms（≈1.45 MB/s） |
 | 丢包恢复 | KCP 单测，40% 丢包 | 4 万字节完整送达 |
 | 动态公网 IP | 单测：端点 IP 与端口分别变化 | 自动跟上并重新发布 |
@@ -235,7 +235,7 @@ cd tunnel && go test ./...
 
 ```
 直连 echo 服务器:        min=0s      p95=511µs  avg=26µs
-经 KCP 隧道（mkclient）: min=0s      p95=523µs  avg=125µs
+经 KCP 隧道（tuberl-client）: min=0s      p95=523µs  avg=125µs
 ```
 
 即**本地额外约 0.1 ms**（两次 AES-GCM、KCP 组包、两段回环转发与线程切换）。
@@ -248,7 +248,7 @@ cd tunnel && go test ./...
 - 模组里**没有**服务端 IP：地址只能通过加密的 rendezvous 消息拿到，且只存在于
   `InetSocketAddress` 里，不写日志、不进 UI。
 - 服务列表里显示的是 `p2p:<密码>`（密码不是地址）；连接日志里显示的是 `127.0.0.1:<端口>`。
-- 服务端 `mckcp` 的日志把所有对端地址打码（`1.2.3.x:25565`）。
+- 服务端 `tuberld` 的日志把所有对端地址打码（`1.2.3.x:25565`）。
 - rendezvous 的 topic 是 `SHA-256(密码)` 的前 20 个 hex 字符，消息体是 AES-GCM 密文，
   所以即使有人知道在用哪个服务，也读不到地址、猜不到 topic。
 
@@ -261,11 +261,11 @@ cd tunnel && go test ./...
 所以两边必须**同时**向对方发包：
 
 1. 双方各自用**同一个 UDP socket**（就是后面跑 KCP 的那个）向 STUN 询问自己的公网 `IP:端口`。
-2. 客户端把「我的地址」发到 rendezvous；`mckcp` 收到后把「我的地址」发回去，并开始向客户端打洞。
+2. 客户端把「我的地址」发到 rendezvous；`tuberld` 收到后把「我的地址」发回去，并开始向客户端打洞。
 3. 客户端拿到服务端地址后也开始打洞。两边各发各的，谁的 NAT 先开，对方的包就能进来。
 4. 收到 `PUNCH_ACK` → 发 `HELLO`（HMAC 认证）→ 收到 `HELLO_ACK` → KCP 开始跑数据。
 
-`mckcp` 必须用**绑定 25565 的那个 socket** 去打洞，否则 NAT 映射对不上——这也是实现里
+`tuberld` 必须用**绑定 25565 的那个 socket** 去打洞，否则 NAT 映射对不上——这也是实现里
 UDP 读写全部集中在一个 socket 上的原因。
 
 ## IPv6：优先走的一条路
@@ -329,9 +329,9 @@ LGPL 允许把模组与 Minecraft 这类专有代码链接使用，同时对模�
   `https://ntfy.sh`，任意一个通即可；也可以换成自建 mosquitto/ntfy，或用 `-peer` 完全关掉。
   它只传几条几百字节的密文，游戏数据一个字节都不经过。
 - 对称型 NAT 打洞会失败，此时按设计**不尝试中转**，直接显示原版的连接失败界面。
-  **CGNAT 本身不是问题**，只要端到端行为仍是锥形（`mkcheck.exe` 一测便知），详见
+  **CGNAT 本身不是问题**，只要端到端行为仍是锥形（`tuberl-check.exe` 一测便知），详见
   `docs/NAT-TRAVERSAL.md`。
 - 动态公网 IP 没问题：服务端每 45 秒重查一次公网端点（`-refresh`），变了就立刻重新发布；
   客户端连续失败 3 次会自动重建路径。
-- 服务端 `mckcp` 需要先启动（或重启后客户端重连），因为打洞是一次性的。
+- 服务端 `tuberld` 需要先启动（或重启后客户端重连），因为打洞是一次性的。
 - 隧道不改变 Minecraft 的 `online-mode` 等任何服务端配置。

@@ -1,7 +1,7 @@
 // Pushes the working tree to GitHub using the Git Data API, so the build can
 // run on GitHub Actions without a local git installation.
 //
-//   GH_TOKEN=... node tools/push.mjs [--message "msg"] [--repo mc-p2p]
+//   GH_TOKEN=... node tools/push.mjs [--message "msg"] [--repo tuberl]
 
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
@@ -18,8 +18,8 @@ const getArg = (name, fallback) => {
   return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
 };
 
-const repoName = getArg('--repo', 'mc-p2p');
-const message = getArg('--message', 'mc-p2p: TCP <-> UDP/KCP tunnel and Fabric client');
+const repoName = getArg('--repo', 'tuberl');
+const message = getArg('--message', 'tuberl: TCP <-> UDP/KCP tunnel and Fabric client');
 const root = join(import.meta.dirname, '..');
 
 const IGNORED_DIRS = new Set(['.git', 'build', '.gradle', 'out', 'run', 'logs', 'dist', 'node_modules', '.idea']);
@@ -46,7 +46,7 @@ async function api(path, options = {}) {
     headers: {
       Authorization: `token ${token}`,
       Accept: 'application/vnd.github+json',
-      'User-Agent': 'mc-p2p-push',
+      'User-Agent': 'tuberl-push',
       ...(options.headers || {}),
     },
   });
@@ -99,7 +99,7 @@ try {
     method: 'PUT',
     body: JSON.stringify({
       message: 'initialise repository',
-      content: Buffer.from('mc-p2p\n').toString('base64'),
+      content: Buffer.from('tuberl\n').toString('base64'),
     }),
   });
   const ref = await api(`${base}/git/ref/heads/${branch}`);

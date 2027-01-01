@@ -12,11 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/kcp"
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/netutil"
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/proto"
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/rendezvous"
-	"github.com/ppoottaatto/mc-p2p/tunnel/internal/stun"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/kcp"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/netutil"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/proto"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/rendezvous"
+	"github.com/ppoottaatto/tuberl/tunnel/internal/stun"
 )
 
 // Config configures the server side tunnel that runs next to the Minecraft
@@ -457,7 +457,7 @@ func (s *Server) noteForeign(msg rendezvous.Message) {
 	s.foreign[msg.Instance] = time.Now()
 	s.foreignMu.Unlock()
 	if !seen {
-		s.log.Printf("WARNING: another mc-p2p server is using the same secret (instance %s at %s); "+
+		s.log.Printf("WARNING: another tuberl server is using the same secret (instance %s at %s); "+
 			"two servers sharing a secret share a rendezvous topic, so clients may reach the wrong one - change -psk",
 			msg.Instance, redact(msg.Endpoint))
 	}

@@ -12,7 +12,7 @@ loom {
 	splitEnvironmentSourceSets()
 
 	mods {
-		"mc-p2p" {
+		"tuberl" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
@@ -49,7 +49,7 @@ java {
 }
 
 base {
-	archivesName = 'mc-p2p'
+	archivesName = 'tuberl'
 }
 
 version = project.mod_version_12111

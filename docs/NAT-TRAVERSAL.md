@@ -31,7 +31,7 @@
 客户端的公网地址只有客户端自己（通过 STUN）知道。因此必须有一次**地址交换**。
 
 ```
-客户端                        rendezvous (MQTT / ntfy)                  服务端 (mckcp)
+客户端                        rendezvous (MQTT / ntfy)                  服务端 (tuberld)
  │                                  │                                    │
  │ 1. STUN(小米) → 我 = A:50000      │                                    │
  │ 2. 发布 "cli|A:50000"（密文）─────►│                                    │
@@ -133,7 +133,7 @@ CGNAT 只是多了一层 NAT：内网 → 家用路由器 → 运营商 NAT → 
 CGNAT 后面，而是实测：
 
 ```powershell
-mkcheck.exe
+tuberl-check.exe
 ```
 
 它用**同一个本地 UDP socket** 分别询问两个 STUN 服务器，比较返回的公网端点：

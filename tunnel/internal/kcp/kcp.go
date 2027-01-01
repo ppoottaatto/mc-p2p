@@ -1,7 +1,7 @@
 // Package kcp is an independent, dependency free implementation of the KCP
 // reliable transport protocol (https://github.com/skywind3000/kcp).
 //
-// Only the pieces the mc-p2p tunnel needs are implemented:
+// Only the pieces the tuberl tunnel needs are implemented:
 //
 //   - the exact 24 byte KCP wire header, so this implementation interoperates
 //     with any other plain (non FEC) KCP peer,
@@ -10,7 +10,7 @@
 //   - immediate flushing: a packet handed to Write() leaves the socket in the
 //     same call instead of waiting for the next 10 ms tick.
 //
-// The Java counterpart (transport/src/main/java/mckcp/kcp/Kcp.java) mirrors
+// The Java counterpart (transport/src/main/java/tuberld/kcp/Kcp.java) mirrors
 // this file; both are covered by an interop test.
 package kcp
 

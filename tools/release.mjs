@@ -18,7 +18,7 @@ const arg = (name, fallback) => {
 };
 
 const owner = 'ppoottaatto';
-const repo = 'mc-p2p';
+const repo = 'tuberl';
 const tag = arg('--tag', 'v1.0.0');
 const version = tag.replace(/^v/, '');
 const notesPath = arg('--notes', 'docs/RELEASE-v1.0.0.md');
@@ -33,7 +33,7 @@ const notes = readFileSync(join(root, notesPath), 'utf8');
 
 const headers = {
   Authorization: `token ${token}`,
-  'User-Agent': 'mc-p2p-release',
+  'User-Agent': 'tuberl-release',
   Accept: 'application/vnd.github+json',
 };
 
@@ -58,7 +58,7 @@ try {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       tag_name: tag,
-      name: `mc-p2p ${tag}`,
+      name: `tuberl ${tag}`,
       body: notes,
       draft: false,
       prerelease: false,
@@ -69,12 +69,12 @@ try {
 
 // The release carries only the forwarder and the mod.
 const assets = [
-  `mc-p2p-${modVersion}.jar`,
-  `mc-p2p-${modVersion12111}.jar`,
-  'mckcp-windows-amd64.exe',
-  'mckcp-windows-arm64.exe',
-  'mckcp-linux-amd64',
-  'mckcp-linux-arm64',
+  `tuberl-${modVersion}.jar`,
+  `tuberl-${modVersion12111}.jar`,
+  'tuberld-windows-amd64.exe',
+  'tuberld-windows-arm64.exe',
+  'tuberld-linux-amd64',
+  'tuberld-linux-arm64',
 ];
 
 let currentAssets = await api(

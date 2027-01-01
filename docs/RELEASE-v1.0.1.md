@@ -1,4 +1,4 @@
-# mc-p2p v1.0.1
+# tuberl v1.0.1
 
 ## 界面
 
@@ -32,7 +32,7 @@
 
 - `tcp:<密码>` 地址：向 rendezvous 查一次服务端的公网 IPv6，然后用**原版 TCP** 直接连它（端口沿用服务端通告的端口）。没有隧道、没有回环桥、没有额外加密，连接界面的标题显示 `(IPv6 Direct)`。
 
-- `mckcp -version` 打印版本号（`mckcp 1.0.1`），启动日志第一行也带版本
+- `tuberld -version` 打印版本号（`tuberld 1.0.1`），启动日志第一行也带版本
 - 日志里的地址一律打码
 
 ## 许可证
@@ -44,15 +44,15 @@
 
 | 文件 | 说明 |
 | --- | --- |
-| `mc-p2p-1.0.1+mc26.3fabric.jar` | Fabric 26.3 客户端模组（Java 25） |
-| `mc-p2p-1.0.1+mc1.21.11fabric.jar` | Fabric 1.21.11 客户端模组（Java 21），功能与上一行完全一致 |
-| `mckcp-windows-amd64.exe` / `mckcp-windows-arm64.exe` | 服务端转发程序（Windows） |
-| `mckcp-linux-amd64` / `mckcp-linux-arm64` | 服务端转发程序（Linux） |
+| `tuberl-1.0.1+mc26.3fabric.jar` | Fabric 26.3 客户端模组（Java 25） |
+| `tuberl-1.0.1+mc1.21.11fabric.jar` | Fabric 1.21.11 客户端模组（Java 21），功能与上一行完全一致 |
+| `tuberld-windows-amd64.exe` / `tuberld-windows-arm64.exe` | 服务端转发程序（Windows） |
+| `tuberld-linux-amd64` / `tuberld-linux-arm64` | 服务端转发程序（Linux） |
 
 ## 服务端
 
 ```powershell
-mckcp.exe -port 25565 -psk "自己的密码"
+tuberld.exe -port 25565 -psk "自己的密码"
 ```
 
 - `-port` 同时决定 UDP 监听端口和 TCP 目标端口；
@@ -64,7 +64,7 @@ mckcp.exe -port 25565 -psk "自己的密码"
 ## 客户端
 
 把对应版本的 jar 放进 `mods/`：26.3 用 Java 25，1.21.11 用 Java 21，都不需要 Fabric API。
-服务器列表在 jar 内的 `mc-p2p.txt`，一行一个，没有引号时第一个冒号分隔名称和地址：
+服务器列表在 jar 内的 `tuberl.txt`，一行一个，没有引号时第一个冒号分隔名称和地址：
 
 ```
 Minecraft服务器:p2p:你的密码
