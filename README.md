@@ -81,11 +81,16 @@ https://v6.gh-proxy.org/https://github.com/ppoottaatto/mc-p2p/releases/download/
 mckcp.exe -port 25565 -psk "换成随机串"
 ```
 
-- `-port` 同时决定 UDP 监听端口和 TCP 目标端口，默认 **25565**（Minecraft 默认端口），不分开配置。
+- `-port` 是默认值来源：**UDP 监听端口**和 **Minecraft 的 TCP 端口**都默认取它，缺省 25565。
+- `-port-udp` 单独指定对外 UDP 端口；`-port-mc` 单独指定 Minecraft 服务器的 TCP 端口。两者传了就覆盖 `-port`，没传的仍用 `-port`。
+  - `-port-udp 25566` → UDP 25566，Minecraft 25565，不监听 TCP
+  - `-port 25566 -port-mc 25567` → UDP 25566，Minecraft 25567
+- `-port-tcp` 额外监听一个 TCP 端口并把字节原样转给 Minecraft 服务器（不加这个参数就完全不监听 TCP）：
+  `-port 25566 -port-mc 25567 -port-tcp 25566` 就是 UDP 走隧道、TCP 走原版直连并存。
 - `-psk` 是可选的：不写就只服务匿名直连；写了则 rendezvous 与 `p2p:` 客户端也能用。
 - 加了 `-psk-only` 就只接受带密钥的客户端，匿名直连一律拒绝。
-- 服务端本体仍然监听 **TCP 25565**（`server.properties` 里的 `server-port`；不是默认值就改 `-port`）。
-- `mckcp` 占用 **UDP 25565**；TCP 与 UDP 同号不冲突。
+- 服务端本体监听 **TCP 25565**（`server.properties` 里的 `server-port`）；不是默认值就用 `-port-mc` 指过去。
+- 启动时会打印实际使用的端口组合，例如 `udp 25566 -> minecraft 127.0.0.1:25565`。
 - 启动后会打印 `public endpoint: 1.2.3.x:25565 (via stun.miwifi.com:3478)`，日志里的 IP 是打码的。
 - 公网地址是动态的也不用管：默认每 45 秒重新探测一次（`-refresh`），变了会自动重新发布。
 

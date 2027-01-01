@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -23,7 +24,10 @@ const Version = "1.0.1"
 
 func main() {
 	var (
-		port       = flag.Int("port", 25565, "port used for both the UDP listener and the TCP target")
+		port       = flag.Int("port", 25565, "port used for both the UDP listener and the Minecraft TCP target")
+		portUDP    = flag.Int("port-udp", 0, "external UDP port of the tunnel (defaults to -port)")
+		portMC     = flag.Int("port-mc", 0, "TCP port of the local Minecraft server (defaults to -port)")
+		portTCP    = flag.Int("port-tcp", 0, "also listen on this TCP port and forward raw bytes (disabled when 0)")
 		psk        = flag.String("psk", os.Getenv("MCKCP_PSK"), "shared secret for rendezvous clients (optional)")
 		pskOnly    = flag.Bool("psk-only", false, "reject direct clients that cannot present the shared secret")
 		stunList   = flag.String("stun", "stun.miwifi.com:3478,stun.chat.bilibili.com:3478,stun.cloudflare.com:3478", "comma separated STUN servers")
@@ -62,12 +66,36 @@ func main() {
 	if *port <= 0 || *port > 65535 {
 		logger.Fatalf("invalid port %d", *port)
 	}
+	if *portUDP < 0 || *portUDP > 65535 {
+		logger.Fatalf("invalid -port-udp %d", *portUDP)
+	}
+	if *portMC < 0 || *portMC > 65535 {
+		logger.Fatalf("invalid -port-mc %d", *portMC)
+	}
+	if *portTCP < 0 || *portTCP > 65535 {
+		logger.Fatalf("invalid -port-tcp %d", *portTCP)
+	}
+
+	// -port-udp / -port-mc override -port; whatever is not given keeps -port.
+	udpPort := *port
+	if *portUDP > 0 {
+		udpPort = *portUDP
+	}
+	mcPort := *port
+	if *portMC > 0 {
+		mcPort = *portMC
+	}
 	if *pskOnly && *psk == "" {
 		logger.Fatal("-psk-only needs -psk")
 	}
 
-	listenAddr := fmt.Sprintf(":%d", *port)
-	targetAddr := fmt.Sprintf("127.0.0.1:%d", *port)
+	listenAddr := fmt.Sprintf(":%d", udpPort)
+	targetAddr := fmt.Sprintf("127.0.0.1:%d", mcPort)
+	logger.Printf("udp %d -> minecraft 127.0.0.1:%d", udpPort, mcPort)
+	if *portTCP > 0 {
+		logger.Printf("tcp %d -> minecraft 127.0.0.1:%d (raw forward)", *portTCP, mcPort)
+		go forwardTCP(fmt.Sprintf(":%d", *portTCP), targetAddr, logger)
+	}
 	servers := splitList(*stunList)
 
 	rendezvousSpec := *rendezvous
@@ -99,9 +127,39 @@ func main() {
 		srv.Close()
 	}()
 
-	logger.Printf("udp %s -> tcp %s", listenAddr, targetAddr)
 	if err := srv.Run(); err != nil {
 		logger.Fatal(err)
+	}
+}
+
+// forwardTCP accepts plain TCP connections and relays them byte for byte to the
+// Minecraft server. No PROXY protocol, no address rewriting: identical to what a
+// player would get from connecting directly.
+func forwardTCP(listenAddr, targetAddr string, logger *log.Logger) {
+	listener, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		logger.Printf("tcp forward disabled: %v", err)
+		return
+	}
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			logger.Printf("tcp accept: %v", err)
+			return
+		}
+		go func(client net.Conn) {
+			defer client.Close()
+			backend, err := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			if err != nil {
+				logger.Printf("tcp dial %s: %v", targetAddr, err)
+				return
+			}
+			defer backend.Close()
+			done := make(chan struct{}, 2)
+			go func() { _, _ = io.Copy(backend, client); done <- struct{}{} }()
+			go func() { _, _ = io.Copy(client, backend); done <- struct{}{} }()
+			<-done
+		}(conn)
 	}
 }
 
