@@ -54,9 +54,30 @@ class AddressesTest {
 
         // port 0 and garbage are rejected
         assertNull(Addresses.udpTarget("udp:203.0.113.7:0"));
-        assertNull(Addresses.udpTarget("udp:203.0.113.7"));
+        // a missing port means the Minecraft default, not an error
+        InetSocketAddress defaultPort = Addresses.udpTarget("udp:203.0.113.7");
+        assertNotNull(defaultPort);
+        assertEquals(25565, defaultPort.getPort());
         assertNull(Addresses.udpTarget("udp::25565"));
         assertNull(Addresses.udpTarget("udp:not a host:25565"));
+    }
+
+    @Test
+    void bareEntriesDefaultToTheVanillaPort() {
+        assertEquals("mc.example.com:25565", Addresses.racyHost("mc.example.com"));
+        assertEquals("mc.example.com:25566", Addresses.racyHost("mc.example.com:25566"));
+        assertEquals("203.0.113.7:25565", Addresses.racyHost("203.0.113.7"));
+        assertEquals("203.0.113.7:25565", Addresses.racyHost("203.0.113.7:25565"));
+
+        // virtual addresses and malformed text stay out of the race
+        assertNull(Addresses.racyHost("p2p:secret"));
+        assertNull(Addresses.racyHost("udp:203.0.113.7:25565"));
+        assertNull(Addresses.racyHost("tcp:secret"));
+        assertNull(Addresses.racyHost("not a host"));
+        assertNull(Addresses.racyHost("host:0"));
+        assertNull(Addresses.racyHost("host:99999"));
+        assertNull(Addresses.racyHost("host:abc"));
+        assertNull(Addresses.racyHost(null));
     }
 
     @Test
