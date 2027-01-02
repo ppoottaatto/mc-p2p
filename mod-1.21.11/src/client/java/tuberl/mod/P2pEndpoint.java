@@ -214,7 +214,7 @@ public final class P2pEndpoint {
             return CompletableFuture.completedFuture(cached);
         }
         return CompletableFuture.supplyAsync(() -> {
-            RendezvousManager manager = new RendezvousManager(specs == null || specs.length == 0 ? RENDEZVOUS : specs, key);
+            RendezvousManager manager = new RendezvousManager(RENDEZVOUS, key);
             manager.start();
             try {
                 long deadline = System.currentTimeMillis() + LOOKUP_TIMEOUT_MS;
