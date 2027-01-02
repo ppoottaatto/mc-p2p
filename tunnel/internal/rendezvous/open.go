@@ -35,6 +35,8 @@ func Open(spec, psk string) (Transport, error) {
 	switch {
 	case strings.HasPrefix(spec, "mqtt://"):
 		return newMQTT(strings.TrimPrefix(spec, "mqtt://"), psk)
+	case strings.HasPrefix(spec, "signal://"):
+		return newSignal(strings.TrimPrefix(spec, "signal://"), psk), nil
 	case strings.HasPrefix(spec, "http://"), strings.HasPrefix(spec, "https://"):
 		return newNtfy(spec, psk), nil
 	default:

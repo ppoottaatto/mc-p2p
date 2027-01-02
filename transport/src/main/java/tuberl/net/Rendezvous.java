@@ -73,6 +73,16 @@ public interface Rendezvous extends AutoCloseable {
         if (trimmed.startsWith("mqtt://")) {
             return new MqttRendezvous(trimmed.substring("mqtt://".length()), psk);
         }
+        if (trimmed.startsWith("signal://")) {
+            String rest = trimmed.substring("signal://".length());
+            int colon = rest.lastIndexOf(':');
+            if (colon <= 0) {
+                throw new IOException("signal address must be host:port: " + spec);
+            }
+            String host = rest.substring(0, colon);
+            int port = Integer.parseInt(rest.substring(colon + 1).trim());
+            return new SignalRendezvous(host, port, psk);
+        }
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             return new NtfyRendezvous(trimmed, psk);
         }

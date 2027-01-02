@@ -85,6 +85,43 @@ public final class Addresses {
     }
 
     /**
+     * A signalling address: {@code p2p:{host:port}{host2:port}} — the braces
+     * carry self-hosted signalling servers instead of a shared secret.
+     */
+    public static boolean isSignal(String raw) {
+        if (!isP2p(raw)) {
+            return false;
+        }
+        return raw.trim().substring(P2P_PREFIX.length()).trim().startsWith("{");
+    }
+
+    /** Turns {@code p2p:{a}{b}} into {@code signal://a}, {@code signal://b}. */
+    public static String[] signalSpecs(String raw) {
+        if (!isSignal(raw)) {
+            return new String[0];
+        }
+        String body = raw.trim().substring(P2P_PREFIX.length()).trim();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        int at = 0;
+        while (at < body.length()) {
+            int open = body.indexOf('{', at);
+            if (open < 0) {
+                break;
+            }
+            int close = body.indexOf('}', open + 1);
+            if (close < 0) {
+                break;
+            }
+            String hostPort = body.substring(open + 1, close).trim();
+            if (!hostPort.isEmpty()) {
+                out.add("signal://" + hostPort);
+            }
+            at = close + 1;
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /**
      * Normalizes a bare entry the way vanilla would, but without touching DNS:
      * {@code host:port}, {@code host} (port 25565) and {@code [v6]:port}.
      *

@@ -16,11 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	rendezvouspkg "github.com/ppoottaatto/tuberl/tunnel/internal/rendezvous"
 	"github.com/ppoottaatto/tuberl/tunnel/internal/tunnel"
 )
 
 // Version of the forwarder; bumped together with the mod release.
-const Version = "1.1.0"
+const Version = "1.2.0"
 
 func main() {
 	var (
@@ -28,6 +29,7 @@ func main() {
 		portUDP    = flag.Int("port-udp", 0, "external UDP port of the tunnel (defaults to -port)")
 		portMC     = flag.Int("port-mc", 0, "TCP port of the local Minecraft server (defaults to -port)")
 		portTCP    = flag.Int("port-tcp", 0, "also listen on this TCP port and forward raw bytes (disabled when 0)")
+		signalPort = flag.Int("signal-port", 0, "serve a raw TCP signalling port (no HTTP) for p2p:{host:port} clients; public MQTT/ntfy are then disabled")
 		psk        = flag.String("psk", os.Getenv("TUBERL_PSK"), "shared secret for rendezvous clients (optional)")
 		pskOnly    = flag.Bool("psk-only", false, "reject direct clients that cannot present the shared secret")
 		proxyProto = flag.Bool("proxy-protocol", false, "send a PROXY protocol header with the address the client reported, so the Minecraft server sees the player instead of 127.0.0.1")
@@ -100,6 +102,20 @@ func main() {
 	servers := splitList(*stunList)
 
 	rendezvousSpec := *rendezvous
+	if *signalPort > 0 {
+		if *signalPort > 65535 {
+			logger.Fatalf("invalid -signal-port %d", *signalPort)
+		}
+		signal := rendezvouspkg.NewSignalServer(fmt.Sprintf(":%d", *signalPort), logger)
+		go func() {
+			if err := signal.Run(); err != nil {
+				logger.Printf("signalling stopped: %v", err)
+			}
+		}()
+		// 自建信令启用后不再找公共 MQTT / ntfy
+		rendezvousSpec = fmt.Sprintf("signal://127.0.0.1:%d", *signalPort)
+		logger.Printf("self-hosted signalling on tcp %d (raw frames, no HTTP)", *signalPort)
+	}
 	if *psk == "" {
 		// The rendezvous topic is derived from the secret, so without one there
 		// is nothing to derive and anonymous direct clients are the only mode.

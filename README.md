@@ -223,6 +223,28 @@ mc.example.com
 
 服务端 `-psk` 与客户端地址里的那一段保持一致即可。两边都用匿名直连（`udp:`）时可以完全不用密码。
 
+## 自建信令（不走公共 MQTT）
+
+默认用 `broker.emqx.io` / `test.mosquitto.org` / `ntfy.sh` 交换地址。不想用公共服务的，可以让 `tuberld` 自己开一个信令端口：
+
+```powershell
+tuberld.exe -port-udp 26000 -port-mc 26000 -psk potatoserver -signal-port 7000
+```
+
+- 这个端口**只跑原始 TCP 帧，完全没有 HTTP**（长度前缀 + 单行 ASCII：`SUB` / `PUB` / `PING` / `MSG`），可以安全地经过带 DPI 的 TCP 隧道；
+- 加了 `-signal-port` 就**不再连接任何公共 MQTT / ntfy**；
+- topic 仍是 `sha256("tuberl-topic-v1|" + 密码)`，负载仍是 AES-GCM，信令服务器只转发密文。
+
+客户端把密码位置换成大括号包住的信令服务器地址，可以写多个，谁先响应就用谁：
+
+```
+p2p:{1.2.3.4:7000}{example.com:7000}
+```
+
+- 大括号里是 `host:port`，对外暴露几个写几个；
+- `p2p:<密码>` 的老写法保持可用（走公共 MQTT / ntfy）；
+- `p2p:{...}` 用的密码来自 `-Dtuberl.psk=密码`，或 jar 里 `tuberl.txt` 的 `psk:` 一行；都不写就退回固定占位值。
+
 ## 构建
 
 所有编译都在 GitHub Actions 里完成（见 `.github/workflows/ci.yml`）：

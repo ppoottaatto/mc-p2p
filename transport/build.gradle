@@ -4,7 +4,7 @@ plugins {
 	id 'java-library'
 }
 
-version = '1.1.0'
+version = '1.2.0'
 
 java {
 	// 21 is the lowest JVM any supported Minecraft version runs on, and the
