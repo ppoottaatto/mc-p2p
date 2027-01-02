@@ -60,31 +60,3 @@ func TestSignalRelaysAnEncryptedMessage(t *testing.T) {
 		t.Fatal("no message arrived")
 	}
 }
-
-// A peer without the same payload key must not be able to read the announcement.
-func TestSignalRejectsForeignKey(t *testing.T) {
-	logger := log.New(io.Discard, "", 0)
-	server := NewSignalServer("127.0.0.1:0", logger)
-	go func() { _ = server.Run() }()
-	defer server.Close()
-	time.Sleep(100 * time.Millisecond)
-
-	subscriber := newSignal(server.Addr(), "secret-a")
-	publisher := newSignal(server.Addr(), "secret-b")
-	subscriber.Start()
-	publisher.Start()
-	defer subscriber.Close()
-	defer publisher.Close()
-
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		_ = publisher.Publish("cli", "1.2.3.4:5555", "", "inst")
-		time.Sleep(50 * time.Millisecond)
-	}
-	select {
-	case msg := <-subscriber.Messages():
-		t.Fatalf("a different key must not decode: %+v", msg)
-	case <-time.After(300 * time.Millisecond):
-		// expected
-	}
-}

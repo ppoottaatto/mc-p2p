@@ -123,9 +123,10 @@ func main() {
 		rendezvousSpec = fmt.Sprintf("signal://127.0.0.1:%d", *signalPort)
 		logger.Printf("self-hosted signalling on tcp %d (raw frames, no HTTP)", *signalPort)
 	}
-	if *psk == "" {
-		// The rendezvous topic is derived from the secret, so without one there
-		// is nothing to derive and anonymous direct clients are the only mode.
+	if *psk == "" && *signalPort == 0 {
+		// The public transports derive their topic from the secret, so without
+		// one there is nothing to derive. A self-hosted signalling port has a
+		// fixed topic and must keep working without a secret.
 		rendezvousSpec = "off"
 		logger.Print("no shared secret: direct (anonymous) clients only, rendezvous disabled")
 	}

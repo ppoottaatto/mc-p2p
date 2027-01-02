@@ -32,6 +32,12 @@ import (
 //
 //	SUB <topic> / PUB <topic> <payload> / PING     client to server
 //	OK / MSG <payload> / PONG                      server to client
+//
+// The signalling channel carries only public endpoints, so both sides derive its
+// topic and payload key from this fixed string. The per connection ECDH below
+// provides the actual confidentiality; the data channel keeps its own auth.
+const signalSecret = "tuberl-signal-v1"
+
 const (
 	maxFrame = 64 * 1024
 	// A subscriber idle for this long is dropped; clients send PING well inside.
@@ -357,12 +363,11 @@ type signalTransport struct {
 // The signalling channel needs no shared secret: what the payload key protects
 // is only the peer's public endpoint, and the handshake below encrypts the
 // channel itself.
-func newSignal(addr, psk string) Transport {
+func newSignal(addr, _ string) Transport {
 	return &signalTransport{
 		addr:  strings.TrimSpace(addr),
-		topic: topicFor(psk),
-		aead:  keyFor(psk),
-		psk:   psk,
+		topic: topicFor(signalSecret),
+		aead:  keyFor(signalSecret),
 		out:   make(chan Message, 16),
 		stop:  make(chan struct{}),
 	}

@@ -433,9 +433,14 @@ public final class P2pEndpoint {
         return establish(psk, RENDEZVOUS);
     }
 
-    /** Self-hosted signalling: the channel needs no secret of its own. */
+    /**
+     * Self-hosted signalling: the channel needs no secret of its own, and the data
+     * channel connects anonymously (X25519), so a gateway started with {@code -psk}
+     * does not reject it as a wrong secret. Do not enable {@code -psk-only} on a
+     * gateway used this way.
+     */
     public static CompletableFuture<LoopbackBridge> establishSelf(String[] specs) {
-        return establish(tuberl.net.SignalRendezvous.SECRET, specs);
+        return establish("", specs);
     }
 
     public static CompletableFuture<LoopbackBridge> establish(String psk, String[] specs) {
