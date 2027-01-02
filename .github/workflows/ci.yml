@@ -41,7 +41,14 @@ jobs:
                 -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"
             done
               # 一个平台一个压缩包，装齐该平台的全部工具
-              ( cd ../dist && zip -q "tuberl-tools-${goos}-${goarch}.zip" *-"${goos}-${goarch}"* )
+              # 压缩包内用干净文件名（不带平台后缀），解压即用
+              rm -rf "../dist/tools-${goos}-${goarch}"
+              mkdir -p "../dist/tools-${goos}-${goarch}"
+              for cmd in tuberld tuberl-client tuberl-ping tuberl-echo tuberl-rtt tuberl-probe tuberl-check; do
+                cp "../dist/${cmd}-${goos}-${goarch}${ext}" "../dist/tools-${goos}-${goarch}/${cmd}${ext}"
+              done
+              ( cd "../dist/tools-${goos}-${goarch}" && zip -q "../tuberl-tools-${goos}-${goarch}.zip" * )
+              rm -rf "../dist/tools-${goos}-${goarch}"
           done
           ls -l ../dist
 
