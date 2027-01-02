@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
 	"io"
@@ -12,9 +13,11 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	rendezvouspkg "github.com/ppoottaatto/tuberl/tunnel/internal/rendezvous"
 	"github.com/ppoottaatto/tuberl/tunnel/internal/tunnel"
@@ -24,6 +27,10 @@ import (
 const Version = "1.2.0"
 
 func main() {
+	// A text file next to the binary whose name matches it (extension ignored)
+	// supplies extra arguments, so a shortcut can be kept free of flags.
+	os.Args = append(os.Args, appendSidecarArgs()...)
+
 	var (
 		port       = flag.Int("port", 25565, "port used for both the UDP listener and the Minecraft TCP target")
 		portUDP    = flag.Int("port-udp", 0, "external UDP port of the tunnel (defaults to -port)")
@@ -191,4 +198,89 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// appendSidecarArgs reads the arguments from a text file whose name matches the
+// executable, ignoring the extension: tuberld.exe looks for tuberld.txt,
+// tuberld.conf, tuberld (or any other stem that equals "tuberld").
+//
+// It only acts when exactly one such file exists and it looks like text; anything
+// else means no extra arguments. Whatever the file contains is appended to the
+// real command line, so a malformed flag fails exactly as if it had been typed.
+func appendSidecarArgs() []string {
+	self, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	selfName := filepath.Base(self)
+	stem := strings.TrimSuffix(selfName, filepath.Ext(selfName))
+
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		return nil
+	}
+	matches := make([]string, 0, 2)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.EqualFold(name, selfName) {
+			continue
+		}
+		if !strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), stem) {
+			continue
+		}
+		matches = append(matches, name)
+	}
+	if len(matches) != 1 {
+		return nil
+	}
+
+	data, err := os.ReadFile(matches[0])
+	if err != nil || len(data) > 64*1024 {
+		return nil
+	}
+	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
+		return nil // not text
+	}
+	return splitArgs(string(data))
+}
+
+// splitArgs splits a text file into arguments: whitespace separates them, single
+// or double quotes group a value and support no escapes inside.
+func splitArgs(text string) []string {
+	var (
+		args    []string
+		current strings.Builder
+		quote   rune
+		started bool
+	)
+	flush := func() {
+		if started {
+			args = append(args, current.String())
+			current.Reset()
+			started = false
+		}
+	}
+	for _, r := range text {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+				continue
+			}
+			current.WriteRune(r)
+		case r == '"' || r == '\'':
+			quote = r
+			started = true
+		case r == ' ' || r == '\t' || r == '\r' || r == '\n':
+			flush()
+		default:
+			current.WriteRune(r)
+			started = true
+		}
+	}
+	flush()
+	return args
 }
