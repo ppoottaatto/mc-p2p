@@ -81,6 +81,21 @@ class AddressesTest {
     }
 
     @Test
+    void signalAddressesNeedBracesAndNeverThrowOnBareHosts() {
+        assertTrue(Addresses.isSignal("p2p:{1.2.3.4:7000}"));
+        assertTrue(Addresses.isSignal("p2p:{a:1}{b:2}"));
+        assertEquals(2, Addresses.signalSpecs("p2p:{1.2.3.4:7000}{example.com:7000}").length);
+
+        // the bare host name must not be treated as a signalling address, and
+        // must not throw either (isP2p accepts "p2p" on its own)
+        assertFalse(Addresses.isSignal("p2p"));
+        assertFalse(Addresses.isSignal("P2P"));
+        assertFalse(Addresses.isSignal("  p2p  "));
+        assertFalse(Addresses.isSignal("p2p:potatoserver"));
+        assertEquals(0, Addresses.signalSpecs("p2p").length);
+    }
+
+    @Test
     void udpSecretIsOptional() {
         assertEquals("topsecret", Addresses.udpSecret("udp:203.0.113.7:25565#topsecret"));
         assertNull(Addresses.udpSecret("udp:203.0.113.7:25565"), "a plain direct address is anonymous");

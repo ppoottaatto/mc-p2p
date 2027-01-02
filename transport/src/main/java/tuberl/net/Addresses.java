@@ -92,7 +92,12 @@ public final class Addresses {
         if (!isP2p(raw)) {
             return false;
         }
-        return raw.trim().substring(P2P_PREFIX.length()).trim().startsWith("{");
+        String value = raw.trim();
+        // isP2p also accepts the bare host "p2p", which is shorter than the prefix.
+        if (value.length() <= P2P_PREFIX.length()) {
+            return false;
+        }
+        return value.substring(P2P_PREFIX.length()).trim().startsWith("{");
     }
 
     /** Turns {@code p2p:{a}{b}} into {@code signal://a}, {@code signal://b}. */
