@@ -443,6 +443,8 @@ public final class P2pEndpoint {
             if (peer == null) {
                 throw new java.util.concurrent.CompletionException(new IOException("invalid address: " + address));
             }
+            java.util.concurrent.atomic.AtomicReference<LoopbackBridge> udpBridge =
+                    new java.util.concurrent.atomic.AtomicReference<>();
             CompletableFuture<Choice> udp = CompletableFuture.supplyAsync(() -> {
                 LoopbackBridge bridge;
                 synchronized (LOCK) {
@@ -451,6 +453,7 @@ public final class P2pEndpoint {
                 if (bridge == null) {
                     throw new java.util.concurrent.CompletionException(new IOException("cannot open a direct bridge"));
                 }
+                udpBridge.set(bridge);
                 try {
                     bridge.probe(RACE_UDP_PROBE_MS);
                 } catch (IOException error) {
@@ -484,11 +487,16 @@ public final class P2pEndpoint {
                     });
                     return;
                 }
-                winner.complete(choice);
+                if (!winner.complete(choice)) {
+                    // TCP won while this bridge was still coming up.
+                    closeBridge(udpBridge.get());
+                }
             });
             tcp.whenComplete((choice, error) -> {
-                if (error == null) {
-                    winner.complete(choice);
+                if (error == null && winner.complete(choice)) {
+                    // Vanilla TCP won: drop the tunnel that opened meanwhile, so
+                    // nothing keeps handshaking in the background.
+                    closeBridge(udpBridge.get());
                 }
             });
             try {
@@ -497,6 +505,12 @@ public final class P2pEndpoint {
                 throw new java.util.concurrent.CompletionException(error);
             }
         }, EXECUTOR);
+    }
+
+    private static void closeBridge(LoopbackBridge bridge) {
+        if (bridge != null) {
+            bridge.close();
+        }
     }
 
     public static CompletableFuture<LoopbackBridge> establishDirect(InetSocketAddress peer, String secret) {
