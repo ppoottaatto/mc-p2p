@@ -68,7 +68,7 @@ public final class P2pEndpoint {
     }
 
     /** Server list read from the jar; edit it there, no rebuild needed. */
-    public static final String CONFIG_RESOURCE = "/tuberl.txt";
+    public static final String CONFIG_RESOURCE = "/tuberl.cfg";
 
     /**
      * Transports used only to exchange endpoints, tried in parallel.
@@ -130,7 +130,58 @@ public final class P2pEndpoint {
         return configText;
     }
 
+    /** Name of the file inside the game's config directory. */
+    private static final String CONFIG_FILE = "tuberl.cfg";
+
+    /**
+     * Server list: {@code config/tuberl.cfg} when it exists, otherwise the copy
+     * bundled in the jar, which is written there first so it can be edited
+     * without unpacking the module.
+     */
+    private static java.nio.file.Path configPath() {
+        try {
+            return net.fabricmc.loader.api.FabricLoader.getInstance()
+                    .getConfigDir().resolve(CONFIG_FILE);
+        } catch (Throwable error) {
+            return java.nio.file.Paths.get("config", CONFIG_FILE);
+        }
+    }
+
+    private static String readContextFile(java.nio.file.Path path) {
+        try {
+            return java.nio.file.Files.exists(path) ? java.nio.file.Files.readString(path) : null;
+        } catch (IOException error) {
+            return null;
+        }
+    }
+
     private static String readConfig() {
+        java.nio.file.Path path = configPath();
+        String external = readContextFile(path);
+        if (external != null) {
+            return external;
+        }
+        // First run: seed the config directory from the bundled template.
+        try (InputStream in = P2pEndpoint.class.getResourceAsStream(CONFIG_RESOURCE)) {
+            if (in == null) {
+                return "";
+            }
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            in.transferTo(buffer);
+            String seed = buffer.toString(java.nio.charset.StandardCharsets.UTF_8);
+            try {
+                java.nio.file.Files.createDirectories(path.getParent());
+                java.nio.file.Files.writeString(path, seed);
+            } catch (IOException ignored) {
+                // read-only config dir: still use the template for this session
+            }
+            return seed;
+        } catch (IOException error) {
+            return "";
+        }
+    }
+
+    private static String readConfigOld() {
         try (InputStream in = P2pEndpoint.class.getResourceAsStream(CONFIG_RESOURCE)) {
             if (in == null) {
                 return "";
