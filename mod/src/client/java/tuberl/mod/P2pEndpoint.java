@@ -297,15 +297,20 @@ public final class P2pEndpoint {
      * player having to join it once first.</p>
      */
     private static LoopbackBridge rendezvousBridgeLocked(String secret, boolean deferred) {
-        String key = rendezvousKey(secret);
+        return rendezvousBridgeLocked(secret, deferred, RENDEZVOUS);
+    }
+
+    private static LoopbackBridge rendezvousBridgeLocked(String secret, boolean deferred, String[] specs) {
+        String[] transports = specs == null || specs.length == 0 ? RENDEZVOUS : specs;
+        String key = rendezvousKey(secret) + (transports == RENDEZVOUS ? "" : "|" + String.join(",", transports));
         LoopbackBridge existing = liveLocked(key);
         if (existing != null) {
             return existing;
         }
         try {
             P2pClient client = deferred
-                    ? P2pClient.lazy(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS)
-                    : P2pClient.establish(secret, RENDEZVOUS, CONNECT_TIMEOUT_MS);
+                    ? P2pClient.lazy(secret, transports, CONNECT_TIMEOUT_MS)
+                    : P2pClient.establish(secret, transports, CONNECT_TIMEOUT_MS);
             LoopbackBridge created = new LoopbackBridge(client, CHANNEL_TIMEOUT_MS, P2pEndpoint::logFailure);
             BRIDGES.put(key, created);
             if (deferred) {
@@ -413,7 +418,7 @@ public final class P2pEndpoint {
         return CompletableFuture.supplyAsync(() -> {
             LoopbackBridge bridge;
             synchronized (LOCK) {
-                bridge = rendezvousBridgeLocked(secret, false);
+                bridge = rendezvousBridgeLocked(secret, false, specs);
             }
             if (bridge == null) {
                 throw new CompletionException(new IOException("cannot open a rendezvous bridge"));
