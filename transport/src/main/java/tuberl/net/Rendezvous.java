@@ -81,7 +81,7 @@ public interface Rendezvous extends AutoCloseable {
             }
             String host = rest.substring(0, colon);
             int port = Integer.parseInt(rest.substring(colon + 1).trim());
-            return new SignalRendezvous(host, port, psk);
+            return new SignalRendezvous(host, port);
         }
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             return new NtfyRendezvous(trimmed, psk);

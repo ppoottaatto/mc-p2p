@@ -22,6 +22,13 @@ import javax.crypto.spec.SecretKeySpec;
  */
 public final class SignalRendezvous implements Rendezvous {
 
+    /**
+     * Fixed derivation for the signalling channel: it is self-hosted, so it needs
+     * no separate secret. Only public endpoints travel over it; the data channel
+     * is still authenticated by the tunnel itself (PSK or anonymous ECDH).
+     */
+    public static final String SECRET = "tuberl-signal-v1";
+
     private static final int MAX_FRAME = 64 * 1024;
     private static final long PING_MS = 45_000;
 
@@ -34,11 +41,11 @@ public final class SignalRendezvous implements Rendezvous {
     private Thread worker;
     private Socket subscription;
 
-    public SignalRendezvous(String host, int port, String psk) {
+    public SignalRendezvous(String host, int port) {
         this.host = host;
         this.port = port;
-        this.topic = Rendezvous.Codec.topic(psk);
-        this.key = Rendezvous.Codec.key(psk);
+        this.topic = Rendezvous.Codec.topic(SECRET);
+        this.key = Rendezvous.Codec.key(SECRET);
     }
 
     @Override

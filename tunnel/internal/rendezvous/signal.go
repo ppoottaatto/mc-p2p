@@ -251,11 +251,17 @@ type signalTransport struct {
 	once sync.Once
 }
 
-func newSignal(addr, psk string) Transport {
+// The signalling channel is self-hosted, so it carries no separate secret: the
+// topic and the payload key are fixed. What travels here is only the peer's
+// public UDP endpoint, and the data channel still authenticates with the
+// tunnel's own secret (or anonymous ECDH when it has none).
+const signalSecret = "tuberl-signal-v1"
+
+func newSignal(addr, _ string) Transport {
 	return &signalTransport{
 		addr:  strings.TrimSpace(addr),
-		topic: topicFor(psk),
-		aead:  keyFor(psk),
+		topic: topicFor(signalSecret),
+		aead:  keyFor(signalSecret),
 		out:   make(chan Message, 16),
 		stop:  make(chan struct{}),
 	}

@@ -383,30 +383,8 @@ public final class P2pEndpoint {
     }
 
     /** Same, but over an explicit transport list (self-hosted signalling). */
-    /**
-     * Shared secret used by {@code p2p:{...}} entries. Taken from
-     * {@code -Dtuberl.psk=} when set, otherwise from a {@code psk:} line in
-     * tuberl.txt, otherwise the module name (a fixed placeholder topic).
-     */
-    public static String defaultPsk() {
-        String overridden = System.getProperty("tuberl.psk", "").trim();
-        if (!overridden.isEmpty()) {
-            return overridden;
-        }
-        for (String line : configText().split("\\R")) {
-            String trimmed = line.trim();
-            if (trimmed.regionMatches(true, 0, "psk:", 0, 4)) {
-                String value = trimmed.substring(4).trim();
-                if (!value.isEmpty()) {
-                    return value;
-                }
-            }
-        }
-        return HOST;
-    }
-
-    public static CompletableFuture<LoopbackBridge> establishSelf(String psk, String[] specs) {
-        return establish(psk, specs);
+    public static CompletableFuture<LoopbackBridge> establishSelf(String[] specs) {
+        return establish(tuberl.net.SignalRendezvous.SECRET, specs);
     }
 
     public static CompletableFuture<LoopbackBridge> establish(String psk, String[] specs) {

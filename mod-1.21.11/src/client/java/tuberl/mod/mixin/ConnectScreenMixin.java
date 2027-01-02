@@ -133,7 +133,7 @@ public class ConnectScreenMixin {
             return;
         }
         var opening = tuberl.net.Addresses.isSignal(raw)
-                ? P2pEndpoint.establishSelf(P2pEndpoint.defaultPsk(), tuberl.net.Addresses.signalSpecs(raw))
+                ? P2pEndpoint.establishSelf(tuberl.net.Addresses.signalSpecs(raw))
                 : P2pEndpoint.establish(psk);
         opening.whenComplete((bridge, error) -> minecraft.execute(() -> {
             if (minecraft.screen != screen) {
