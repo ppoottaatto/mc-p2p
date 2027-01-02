@@ -85,18 +85,82 @@ public final class Addresses {
     }
 
     /**
-     * A bare {@code host:port} entry: try the UDP tunnel and vanilla TCP at the
-     * same time and keep whichever answers first.
+     * Normalizes a bare entry the way vanilla would, but without touching DNS:
+     * {@code host:port}, {@code host} (port 25565) and {@code [v6]:port}.
+     *
+     * @return {@code host:port}, or null when the text is not a plain address
      */
-    public static boolean isRacy(String raw) {
+    public static String racyHost(String raw) {
         if (raw == null) {
-            return false;
+            return null;
         }
         String value = raw.trim();
         if (value.isEmpty() || value.indexOf(' ') >= 0 || isVirtual(value)) {
+            return null;
+        }
+        String host = value;
+        String portPart = "25565";
+        if (value.startsWith("[")) {
+            int closeBracket = value.indexOf(']');
+            if (closeBracket < 0) {
+                return null;
+            }
+            host = value.substring(1, closeBracket);
+            if (closeBracket + 1 < value.length()) {
+                if (value.charAt(closeBracket + 1) != ':') {
+                    return null;
+                }
+                portPart = value.substring(closeBracket + 2).trim();
+            }
+        } else {
+            int colon = value.lastIndexOf(':');
+            if (colon > 0 && value.indexOf(':') == colon) {
+                host = value.substring(0, colon);
+                portPart = value.substring(colon + 1).trim();
+            } else if (colon > 0) {
+                // bare IPv6 literal without brackets: leave it to vanilla
+                return null;
+            }
+        }
+        if (!validHost(host)) {
+            return null;
+        }
+        if (portPart.isEmpty()) {
+            portPart = "25565";
+        }
+        for (int i = 0; i < portPart.length(); i++) {
+            if (!Character.isDigit(portPart.charAt(i))) {
+                return null;
+            }
+        }
+        int port;
+        try {
+            port = Integer.parseInt(portPart);
+        } catch (NumberFormatException error) {
+            return null;
+        }
+        if (port < 1 || port > 65535) {
+            return null;
+        }
+        return host + ":" + port;
+    }
+
+    /** A bare {@code host[:port]} entry takes part in the UDP/TCP race. */
+    public static boolean isRacy(String raw) {
+        return racyHost(raw) != null;
+    }
+
+    private static boolean validHost(String host) {
+        if (host.isEmpty() || host.length() > 253) {
             return false;
         }
-        return parseHostPort(value) != null;
+        for (int i = 0; i < host.length(); i++) {
+            char c = host.charAt(i);
+            if (!(Character.isLetterOrDigit(c) || c == '.' || c == '-' || c == '_' || c == ':')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static boolean isVirtual(String raw) {
@@ -127,7 +191,12 @@ public final class Addresses {
             return null;
         }
         String body = stripSecret(raw.trim().substring(UDP_PREFIX.length()).trim()).trim();
-        return parseHostPort(body);
+        InetSocketAddress parsed = parseHostPort(body);
+        if (parsed != null) {
+            return parsed;
+        }
+        // udp:host without a port means the Minecraft default port
+        return parseHostPort(body + ":25565");
     }
 
     /**

@@ -104,7 +104,7 @@ public class ConnectScreenMixin {
      */
     private static void connectRace(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
                                     String raw, ServerData serverData, TransferState transferState) {
-        java.net.InetSocketAddress target = tuberl.net.Addresses.parseHostPort(raw);
+        String target = tuberl.net.Addresses.racyHost(raw);
         if (target == null) {
             access.mcP2p$invokeConnect(minecraft, new ServerAddress(raw, 25565), serverData, transferState);
             return;

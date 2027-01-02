@@ -437,8 +437,12 @@ public final class P2pEndpoint {
      * whichever proves itself first. The loser is abandoned, so a server that
      * only answers one protocol still connects without the user choosing.
      */
-    public static CompletableFuture<Choice> race(InetSocketAddress peer, String secret) {
+    public static CompletableFuture<Choice> race(String address, String secret) {
         return CompletableFuture.supplyAsync(() -> {
+            InetSocketAddress peer = Addresses.parseHostPort(address);
+            if (peer == null) {
+                throw new java.util.concurrent.CompletionException(new IOException("invalid address: " + address));
+            }
             CompletableFuture<Choice> udp = CompletableFuture.supplyAsync(() -> {
                 LoopbackBridge bridge;
                 synchronized (LOCK) {
