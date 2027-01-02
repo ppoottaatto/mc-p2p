@@ -76,6 +76,29 @@ public final class Addresses {
     }
 
     /** True for any address the mod intercepts. */
+    /** {@code tcp:host:port}: plain TCP to an explicit endpoint, no rendezvous. */
+    public static boolean isTcpDirect(String raw) {
+        if (!isTcp(raw)) {
+            return false;
+        }
+        return parseHostPort(tcpSecret(raw)) != null;
+    }
+
+    /**
+     * A bare {@code host:port} entry: try the UDP tunnel and vanilla TCP at the
+     * same time and keep whichever answers first.
+     */
+    public static boolean isRacy(String raw) {
+        if (raw == null) {
+            return false;
+        }
+        String value = raw.trim();
+        if (value.isEmpty() || value.indexOf(' ') >= 0 || isVirtual(value)) {
+            return false;
+        }
+        return parseHostPort(value) != null;
+    }
+
     public static boolean isVirtual(String raw) {
         return isP2p(raw) || isUdp(raw) || isTcp(raw);
     }

@@ -29,6 +29,13 @@ public class ServerAddressMixin {
             cir.setReturnValue(new ServerAddress("127.0.0.1", P2pEndpoint.portFor(P2pEndpoint.pskFrom(address))));
             return;
         }
+        if (P2pEndpoint.isTcpDirectAddress(address)) {
+            java.net.InetSocketAddress target = P2pEndpoint.tcpDirectTarget(address);
+            cir.setReturnValue(target == null
+                    ? new ServerAddress("127.0.0.1", tuberl.net.Addresses.UNREACHABLE_PORT)
+                    : new ServerAddress(target.getHostString(), target.getPort()));
+            return;
+        }
         if (P2pEndpoint.isTcpAddress(address)) {
             // Ask the rendezvous for the server IPv6; until it is known the
             // entry simply shows as offline.

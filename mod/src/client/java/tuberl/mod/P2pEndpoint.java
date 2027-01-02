@@ -407,6 +407,94 @@ public final class P2pEndpoint {
      * @param secret shared secret, or null for an anonymous connection (which
      *               is what a plain {@code udp:host:port} asks for)
      */
+    /** Which path won the race, and where to connect to use it. */
+    public record Choice(String path, InetSocketAddress address) {
+    }
+
+    /** How long the UDP attempt runs alone before TCP is started too. */
+    public static final long RACE_TCP_DELAY_MS = 50;
+    /** TCP connect budget during the race. */
+    public static final long RACE_TCP_TIMEOUT_MS = 3_000;
+    /** How long the UDP handshake may take to prove itself. */
+    public static final long RACE_UDP_PROBE_MS = 4_000;
+
+    /** {@code tcp:host:port} means plain TCP, no rendezvous and no tunnel. */
+    public static boolean isTcpDirectAddress(String raw) {
+        return Addresses.isTcpDirect(raw);
+    }
+
+    public static InetSocketAddress tcpDirectTarget(String raw) {
+        return Addresses.parseHostPort(Addresses.tcpSecret(raw));
+    }
+
+    /** A bare {@code host:port} entry takes part in the UDP/TCP race. */
+    public static boolean isRacyAddress(String raw) {
+        return Addresses.isRacy(raw);
+    }
+
+    /**
+     * Starts the UDP tunnel immediately and vanilla TCP 50 ms later, keeping
+     * whichever proves itself first. The loser is abandoned, so a server that
+     * only answers one protocol still connects without the user choosing.
+     */
+    public static CompletableFuture<Choice> race(InetSocketAddress peer, String secret) {
+        return CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<Choice> udp = CompletableFuture.supplyAsync(() -> {
+                LoopbackBridge bridge;
+                synchronized (LOCK) {
+                    bridge = directBridgeLocked(peer, secret);
+                }
+                if (bridge == null) {
+                    throw new java.util.concurrent.CompletionException(new IOException("cannot open a direct bridge"));
+                }
+                try {
+                    bridge.probe(RACE_UDP_PROBE_MS);
+                } catch (IOException error) {
+                    throw new java.util.concurrent.CompletionException(error);
+                }
+                return new Choice("UDP", new InetSocketAddress("127.0.0.1", bridge.port()));
+            }, EXECUTOR);
+
+            CompletableFuture<Choice> tcp = CompletableFuture.supplyAsync(() -> {
+                try {
+                    Thread.sleep(RACE_TCP_DELAY_MS);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+                try (java.net.Socket socket = new java.net.Socket()) {
+                    socket.connect(peer, (int) RACE_TCP_TIMEOUT_MS);
+                    return new Choice("TCP", peer);
+                } catch (IOException error) {
+                    throw new java.util.concurrent.CompletionException(error);
+                }
+            }, EXECUTOR);
+
+            CompletableFuture<Choice> winner = new CompletableFuture<>();
+            udp.whenComplete((choice, error) -> {
+                if (error != null) {
+                    // UDP is out; only report once TCP has also failed.
+                    tcp.whenComplete((tcpChoice, tcpError) -> {
+                        if (tcpError != null) {
+                            winner.completeExceptionally(error);
+                        }
+                    });
+                    return;
+                }
+                winner.complete(choice);
+            });
+            tcp.whenComplete((choice, error) -> {
+                if (error == null) {
+                    winner.complete(choice);
+                }
+            });
+            try {
+                return winner.get(CONNECT_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (Exception error) {
+                throw new java.util.concurrent.CompletionException(error);
+            }
+        }, EXECUTOR);
+    }
+
     public static CompletableFuture<LoopbackBridge> establishDirect(InetSocketAddress peer, String secret) {
         if (peer == null) {
             return CompletableFuture.failedFuture(new IOException("invalid address"));

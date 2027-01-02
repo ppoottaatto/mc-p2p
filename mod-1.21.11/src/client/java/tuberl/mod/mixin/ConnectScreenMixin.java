@@ -67,6 +67,17 @@ public class ConnectScreenMixin {
 
         ConnectScreenAccess access = (ConnectScreenAccess) screen;
 
+        if (P2pEndpoint.isTcpDirectAddress(raw)) {
+            // tcp:host:port — plain TCP, nothing added to the status text
+            java.net.InetSocketAddress target = P2pEndpoint.tcpDirectTarget(raw);
+            if (target == null) {
+                failLikeVanilla(access, minecraft, new java.io.IOException("invalid address"));
+                return;
+            }
+            access.mcP2p$invokeConnect(minecraft,
+                    new ServerAddress(target.getHostString(), target.getPort()), serverData, transferState);
+            return;
+        }
         if (P2pEndpoint.isTcpAddress(raw)) {
             connectTcp(screen, access, minecraft, raw, serverData, transferState);
             return;
@@ -76,10 +87,41 @@ public class ConnectScreenMixin {
             return;
         }
         if (!P2pEndpoint.isP2pAddress(raw) && !P2pEndpoint.isP2pHost(address.getHost())) {
+            if (P2pEndpoint.isRacyAddress(raw)) {
+                connectRace(screen, access, minecraft, raw, serverData, transferState);
+                return;
+            }
             access.mcP2p$invokeConnect(minecraft, address, serverData, transferState);
             return;
         }
         connectRendezvous(screen, access, minecraft, raw, serverData, transferState);
+    }
+
+    /**
+     * A plain {@code host:port} entry: the UDP tunnel is started at once and
+     * vanilla TCP 50 ms later, and whichever answers first is used. The status
+     * line names the winner in parentheses.
+     */
+    private static void connectRace(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
+                                    String raw, ServerData serverData, TransferState transferState) {
+        java.net.InetSocketAddress target = tuberl.net.Addresses.parseHostPort(raw);
+        if (target == null) {
+            access.mcP2p$invokeConnect(minecraft, new ServerAddress(raw, 25565), serverData, transferState);
+            return;
+        }
+        P2pEndpoint.race(target, "").whenComplete((choice, error) -> minecraft.execute(() -> {
+            if (minecraft.screen != screen) {
+                return;
+            }
+            if (error != null || choice == null) {
+                failLikeVanilla(access, minecraft, unwrap(error));
+                return;
+            }
+            P2pEndpoint.setConnectingLabel(screen, choice.path());
+            access.mcP2p$invokeConnect(minecraft,
+                    new ServerAddress(choice.address().getHostString(), choice.address().getPort()),
+                    serverData, transferState);
+        }));
     }
 
     private static void connectRendezvous(ConnectScreen screen, ConnectScreenAccess access, Minecraft minecraft,
