@@ -77,6 +77,36 @@ public ipv6       : 2408:8215:...:f65
 https://v6.gh-proxy.org/https://github.com/ppoottaatto/tuberl/releases/download/v1.1.0/tuberl-1.1.0+mc26.3fabric.jar
 ```
 
+### 命令行工具（可选）
+
+release 里另附四个压缩包，一个平台一个，里面装齐该平台的全部工具：
+
+| 压缩包 | 内容 |
+| --- | --- |
+| `tuberl-tools-windows-amd64.zip` | `tuberld.exe`、`tuberl-client.exe`、`tuberl-ping.exe`、`tuberl-echo.exe`、`tuberl-rtt.exe`、`tuberl-probe.exe`、`tuberl-check.exe` |
+| `tuberl-tools-windows-arm64.zip` | 同上，Windows arm64 |
+| `tuberl-tools-linux-amd64.zip` | 同上，Linux amd64 |
+| `tuberl-tools-linux-arm64.zip` | 同上，Linux arm64 |
+
+国内网络走镜像，把文件名换成上面任意一个即可：
+
+```
+https://v6.gh-proxy.org/https://github.com/ppoottaatto/tuberl/releases/download/v1.1.0/tuberl-tools-windows-amd64.zip
+```
+
+有 Go 环境的话也可以只装单个工具：
+
+```bash
+go install github.com/ppoottaatto/tuberl/tunnel/cmd/tuberl-check@latest
+```
+
+| 工具 | 用途 |
+| --- | --- |
+| `tuberl-check` | 检测 NAT 类型（锥形 / 对称），判断打洞能否成功 |
+| `tuberl-ping` / `tuberl-rtt` | 延迟测试 |
+| `tuberl-echo` / `tuberl-probe` | 本机回声服务 / 连通性探测 |
+| `tuberl-client` | 命令行客户端，CI 的 interop 作业用它 |
+
 ## 快速开始
 
 ### 1. 服务端所在机器

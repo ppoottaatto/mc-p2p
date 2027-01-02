@@ -40,6 +40,8 @@ jobs:
                 go build -trimpath -ldflags "-s -w" \
                 -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"
             done
+              # 一个平台一个压缩包，装齐该平台的全部工具
+              ( cd ../dist && zip -q "tuberl-tools-${goos}-${goarch}.zip" *-"${goos}-${goarch}"* )
           done
           ls -l ../dist
 

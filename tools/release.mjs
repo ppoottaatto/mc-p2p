@@ -75,6 +75,10 @@ const assets = [
   'tuberld-windows-arm64.exe',
   'tuberld-linux-amd64',
   'tuberld-linux-arm64',
+    'tuberl-tools-windows-amd64.zip',
+    'tuberl-tools-windows-arm64.zip',
+    'tuberl-tools-linux-amd64.zip',
+    'tuberl-tools-linux-arm64.zip',
 ];
 
 let currentAssets = await api(
