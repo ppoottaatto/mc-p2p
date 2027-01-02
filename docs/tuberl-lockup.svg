@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 480" role="img" aria-labelledby="title">
+  <title id="title">Tuberl</title>
+  <g transform="translate(48 48) scale(0.75)">
+    <rect x="16" y="16" width="480" height="480" rx="96" fill="#FBF2E1"/>
+    <path fill="#D08A3E" d="M 258 104
+      C 322 100 394 122 428 178
+      C 452 218 458 282 442 336
+      C 424 394 380 432 316 440
+      C 254 448 184 430 136 392
+      C 90 354 66 290 76 224
+      C 86 158 132 118 196 108
+      C 217 105 238 105 258 104 Z"/>
+    <ellipse cx="116" cy="208" rx="15" ry="8" fill="#B5712B" transform="rotate(-24 116 208)"/>
+    <ellipse cx="408" cy="316" rx="12" ry="7" fill="#B5712B" transform="rotate(20 408 316)"/>
+    <ellipse cx="204" cy="138" rx="9" ry="5" fill="#B5712B" transform="rotate(-18 204 138)"/>
+    <path fill="#33220F" d="M164 366 L164 274 A92 92 0 0 1 348 274 L348 366 Z"/>
+    <path fill="#5A3D20" d="M192 352 L192 282 A64 64 0 0 1 320 282 L320 352 Z"/>
+    <path fill="#F2C879" d="M232 338 L232 300 A28 28 0 0 1 288 300 L288 338 Z"/>
+  </g>
+  <text x="464" y="316" fill="#A8621C" font-family="'Bahnschrift', 'DIN Alternate', 'Segoe UI', 'Helvetica Neue', Arial, 'Noto Sans', sans-serif" font-size="208" font-weight="700" font-style="italic" textLength="560" lengthAdjust="spacingAndGlyphs">Tuberl</text>
+</svg>

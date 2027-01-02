@@ -8,6 +8,7 @@
 		"ppoottaatto"
 	],
 	"license": "LGPL-3.0-only",
+	"icon": "assets/tuberl/icon.png",
 	"environment": "client",
 	"entrypoints": {
 		"client": [
