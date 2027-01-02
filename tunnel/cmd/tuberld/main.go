@@ -119,7 +119,7 @@ func main() {
 				logger.Printf("signalling stopped: %v", err)
 			}
 		}()
-		// 自建信令启用后不再找公共 MQTT / ntfy
+		// 鑷缓淇′护鍚敤鍚庝笉鍐嶆壘鍏叡 MQTT / ntfy
 		rendezvousSpec = fmt.Sprintf("signal://127.0.0.1:%d", *signalPort)
 		logger.Printf("self-hosted signalling on tcp %d (raw frames, no HTTP)", *signalPort)
 	}
@@ -215,7 +215,10 @@ func appendSidecarArgs() []string {
 	selfName := filepath.Base(self)
 	stem := strings.TrimSuffix(selfName, filepath.Ext(selfName))
 
-	entries, err := os.ReadDir(".")
+	// Look next to the executable: double clicking in Explorer starts us there,
+	// while a shortcut or a service may set a different working directory.
+	dir := filepath.Dir(self)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
@@ -231,13 +234,18 @@ func appendSidecarArgs() []string {
 		if !strings.EqualFold(strings.TrimSuffix(name, filepath.Ext(name)), stem) {
 			continue
 		}
+		// Logs, backups and binaries share the stem but never carry arguments.
+		switch strings.ToLower(filepath.Ext(name)) {
+		case ".log", ".exe", ".dll", ".sys", ".old", ".bak", ".tmp", ".syso":
+			continue
+		}
 		matches = append(matches, name)
 	}
 	if len(matches) != 1 {
 		return nil
 	}
 
-	data, err := os.ReadFile(matches[0])
+	data, err := os.ReadFile(filepath.Join(dir, matches[0]))
 	if err != nil || len(data) > 64*1024 {
 		return nil
 	}
