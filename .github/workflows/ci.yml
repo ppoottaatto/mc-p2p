@@ -25,6 +25,15 @@ jobs:
         working-directory: tunnel
         run: go test ./... -count=1 -timeout 300s
 
+      - name: windows icon resources
+        run: |
+          go install github.com/akavel/rsrc@v0.10.2
+          for cmd in tuberld tuberl-client tuberl-ping tuberl-echo tuberl-rtt tuberl-probe tuberl-check; do
+            for arch in amd64 arm64; do
+              "$(go env GOPATH)/bin/rsrc" -arch "$arch" -ico assets/tuberl/icon.ico -o "tunnel/cmd/$cmd/rsrc_windows_${arch}.syso"
+            done
+          done
+
       - name: build cross platform binaries
         working-directory: tunnel
         run: |
@@ -40,8 +49,7 @@ jobs:
                 go build -trimpath -ldflags "-s -w" \
                 -o "../dist/${cmd}-${goos}-${goarch}${ext}" "./cmd/${cmd}"
             done
-              # 一个平台一个压缩包，装齐该平台的全部工具
-              # 压缩包内用干净文件名（不带平台后缀），解压即用
+              # 涓€涓钩鍙颁竴涓帇缂╁寘锛岃榻愯骞冲彴鐨勫叏閮ㄥ伐鍏?              # 鍘嬬缉鍖呭唴鐢ㄥ共鍑€鏂囦欢鍚嶏紙涓嶅甫骞冲彴鍚庣紑锛夛紝瑙ｅ帇鍗崇敤
               rm -rf "../dist/tools-${goos}-${goarch}"
               mkdir -p "../dist/tools-${goos}-${goarch}"
               for cmd in tuberld tuberl-client tuberl-ping tuberl-echo tuberl-rtt tuberl-probe tuberl-check; do
