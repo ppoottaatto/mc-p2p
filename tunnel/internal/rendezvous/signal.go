@@ -1,7 +1,12 @@
 package rendezvous
 
 import (
+	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -12,23 +17,26 @@ import (
 	"time"
 )
 
-// The self-hosted signalling channel is a raw TCP line protocol on purpose:
-// the link may pass through DPI that rejects anything speaking HTTP, so nothing
-// here ever looks like HTTP. Every message is a length prefixed frame:
+// The self-hosted signalling channel is a raw TCP line protocol on purpose: the
+// link may pass through DPI that rejects anything speaking HTTP, so nothing here
+// ever looks like HTTP. Every message is a length prefixed frame:
 //
 //	4 byte big endian length | payload bytes
 //
-// and the payload is a single ASCII line:
+// The session starts with a plaintext X25519 exchange, then every frame carries
+// an AES-GCM blob keyed by the shared secret, so a passive observer cannot read
+// the endpoints and cannot forge announcements. No password is needed: the
+// ephemeral exchange happens on the connection itself.
 //
-//	SUB <topic>          subscribe, the connection stays open and receives MSG
-//	PUB <topic> <b64>    publish one payload, answered with OK
-//	PING                 answered with PONG
-//	MSG <b64>            server to subscriber
-//	ERR <text>           server to client on a malformed frame
+// Inside the encrypted frames:
+//
+//	SUB <topic> / PUB <topic> <payload> / PING     client to server
+//	OK / MSG <payload> / PONG                      server to client
 const (
 	maxFrame = 64 * 1024
 	// A subscriber idle for this long is dropped; clients send PING well inside.
 	subIdle = 3 * time.Minute
+	kdfInfo = "tuberl-signal-v2"
 )
 
 func writeFrame(conn net.Conn, text string) error {
@@ -60,17 +68,70 @@ func readFrame(conn net.Conn) (string, error) {
 	return string(body), nil
 }
 
-// SignalServer relays opaque payloads between peers that share a topic. It never
-// learns the plaintext: topics are hashes and payloads are AES-GCM blobs.
+// sessionKey derives the AES key of one signalling connection.
+func sessionKey(shared []byte) (cipher.AEAD, error) {
+	sum := sha256.Sum256(append(shared, []byte(kdfInfo)...))
+	block, err := aes.NewCipher(sum[:16])
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+func sealFrame(aead cipher.AEAD, text string) (string, error) {
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	out := aead.Seal(nonce, nonce, []byte(text), nil)
+	return base64.RawURLEncoding.EncodeToString(out), nil
+}
+
+func openFrame(aead cipher.AEAD, text string) (string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(text)
+	if err != nil {
+		return "", err
+	}
+	size := aead.NonceSize()
+	if len(raw) <= size {
+		return "", fmt.Errorf("rendezvous: short frame")
+	}
+	plain, err := aead.Open(nil, raw[:size], raw[size:], nil)
+	if err != nil {
+		return "", err
+	}
+	return string(plain), nil
+}
+
+// SignalServer relays opaque payloads between peers that share a topic. Every
+// connection gets its own session key, so broadcasting re-encrypts per peer.
 type SignalServer struct {
 	addr   string
 	logger *log.Logger
 
 	mu      sync.Mutex
-	subs    map[string]map[net.Conn]struct{}
+	subs    map[string]map[*signalConn]struct{}
 	ln      net.Listener
 	closing chan struct{}
 	once    sync.Once
+}
+
+// signalConn is one accepted connection with its own derived key.
+type signalConn struct {
+	conn net.Conn
+	aead cipher.AEAD
+	mu   sync.Mutex
+}
+
+func (c *signalConn) send(text string) error {
+	sealed, err := sealFrame(c.aead, text)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_ = c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	return writeFrame(c.conn, sealed)
 }
 
 // NewSignalServer prepares a listener; Run is what actually serves.
@@ -78,7 +139,7 @@ func NewSignalServer(addr string, logger *log.Logger) *SignalServer {
 	return &SignalServer{
 		addr:    addr,
 		logger:  logger,
-		subs:    make(map[string]map[net.Conn]struct{}),
+		subs:    make(map[string]map[*signalConn]struct{}),
 		closing: make(chan struct{}),
 	}
 }
@@ -103,7 +164,7 @@ func (s *SignalServer) Run() error {
 	s.ln = ln
 	s.mu.Unlock()
 	if s.logger != nil {
-		s.logger.Printf("signalling on tcp %s (raw frames, no HTTP)", ln.Addr())
+		s.logger.Printf("signalling on tcp %s (raw frames, ECDH + AES-GCM, no HTTP)", ln.Addr())
 	}
 	for {
 		conn, err := ln.Accept()
@@ -128,8 +189,8 @@ func (s *SignalServer) Close() error {
 			s.ln.Close()
 		}
 		for topic, conns := range s.subs {
-			for conn := range conns {
-				conn.Close()
+			for c := range conns {
+				c.conn.Close()
 			}
 			delete(s.subs, topic)
 		}
@@ -141,88 +202,126 @@ func (s *SignalServer) Close() error {
 func (s *SignalServer) handle(conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetReadDeadline(time.Now().Add(subIdle))
-	line, err := readFrame(conn)
+
+	// 1. plaintext handshake: HELLO <b64 client pub>
+	hello, err := readFrame(conn)
 	if err != nil {
 		return
 	}
-	verb, rest, _ := strings.Cut(line, " ")
-	switch verb {
-	case "SUB":
-		topic := strings.TrimSpace(rest)
-		if !validTopic(topic) {
-			_ = writeFrame(conn, "ERR bad topic")
+	if !strings.HasPrefix(hello, "HELLO ") {
+		return
+	}
+	clientPub, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(hello, "HELLO "))
+	if err != nil {
+		return
+	}
+	curve := ecdh.X25519()
+	peerKey, err := curve.NewPublicKey(clientPub)
+	if err != nil {
+		return
+	}
+	serverKey, err := curve.GenerateKey(rand.Reader)
+	if err != nil {
+		return
+	}
+	shared, err := serverKey.ECDH(peerKey)
+	if err != nil {
+		return
+	}
+	aead, err := sessionKey(shared)
+	if err != nil {
+		return
+	}
+	if err := writeFrame(conn, "WELCOME "+base64.RawURLEncoding.EncodeToString(serverKey.PublicKey().Bytes())); err != nil {
+		return
+	}
+
+	sc := &signalConn{conn: conn, aead: aead}
+	var topics []string
+	defer func() {
+		for _, topic := range topics {
+			s.removeSub(topic, sc)
+		}
+	}()
+
+	// 2. encrypted frames until the peer goes away
+	for {
+		_ = conn.SetReadDeadline(time.Now().Add(subIdle))
+		raw, err := readFrame(conn)
+		if err != nil {
 			return
 		}
-		s.addSub(topic, conn)
-		defer s.removeSub(topic, conn)
-		if err := writeFrame(conn, "OK"); err != nil {
+		line, err := openFrame(aead, raw)
+		if err != nil {
 			return
 		}
-		for {
-			_ = conn.SetReadDeadline(time.Now().Add(subIdle))
-			frame, err := readFrame(conn)
-			if err != nil {
-				return
+		verb, rest, _ := strings.Cut(line, " ")
+		switch verb {
+		case "SUB":
+			topic := strings.TrimSpace(rest)
+			if !validTopic(topic) {
+				_ = sc.send("ERR bad topic")
+				continue
 			}
-			if frame == "PING" {
-				if err := writeFrame(conn, "PONG"); err != nil {
-					return
-				}
+			s.addSub(topic, sc)
+			topics = append(topics, topic)
+			_ = sc.send("OK")
+		case "PUB":
+			topic, payload, ok := strings.Cut(rest, " ")
+			topic = strings.TrimSpace(topic)
+			payload = strings.TrimSpace(payload)
+			if !ok || !validTopic(topic) || payload == "" {
+				_ = sc.send("ERR bad publish")
+				continue
 			}
+			s.broadcast(topic, payload, sc)
+			_ = sc.send("OK")
+		case "PING":
+			_ = sc.send("PONG")
+		default:
+			_ = sc.send("ERR unknown verb")
 		}
-	case "PUB":
-		topic, payload, ok := strings.Cut(rest, " ")
-		topic = strings.TrimSpace(topic)
-		payload = strings.TrimSpace(payload)
-		if !ok || !validTopic(topic) || payload == "" {
-			_ = writeFrame(conn, "ERR bad publish")
-			return
-		}
-		s.broadcast(topic, payload)
-		_ = writeFrame(conn, "OK")
-	case "PING":
-		_ = writeFrame(conn, "PONG")
-	default:
-		_ = writeFrame(conn, "ERR unknown verb")
 	}
 }
 
-func (s *SignalServer) addSub(topic string, conn net.Conn) {
+func (s *SignalServer) addSub(topic string, c *signalConn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	set := s.subs[topic]
 	if set == nil {
-		set = make(map[net.Conn]struct{})
+		set = make(map[*signalConn]struct{})
 		s.subs[topic] = set
 	}
-	set[conn] = struct{}{}
+	set[c] = struct{}{}
 }
 
-func (s *SignalServer) removeSub(topic string, conn net.Conn) {
+func (s *SignalServer) removeSub(topic string, c *signalConn) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if set := s.subs[topic]; set != nil {
-		delete(set, conn)
+		delete(set, c)
 		if len(set) == 0 {
 			delete(s.subs, topic)
 		}
 	}
 }
 
-func (s *SignalServer) broadcast(topic, payload string) {
+// broadcast re-encrypts for every subscriber except the sender.
+func (s *SignalServer) broadcast(topic, payload string, from *signalConn) {
 	s.mu.Lock()
-	targets := make([]net.Conn, 0, len(s.subs[topic]))
-	for conn := range s.subs[topic] {
-		targets = append(targets, conn)
+	targets := make([]*signalConn, 0, len(s.subs[topic]))
+	for c := range s.subs[topic] {
+		if c != from {
+			targets = append(targets, c)
+		}
 	}
 	s.mu.Unlock()
 
 	frame := "MSG " + payload
-	for _, conn := range targets {
-		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		if err := writeFrame(conn, frame); err != nil {
-			s.removeSub(topic, conn)
-			conn.Close()
+	for _, c := range targets {
+		if err := c.send(frame); err != nil {
+			s.removeSub(topic, c)
+			c.conn.Close()
 		}
 	}
 }
@@ -239,29 +338,31 @@ func validTopic(topic string) bool {
 	return true
 }
 
-// signalTransport is the client side: it subscribes on one connection and
-// publishes on short lived ones, all over the same raw TCP protocol.
+// signalTransport is the client side: one long lived connection carries the
+// subscription and every publish, so the handshake cost is paid once.
 type signalTransport struct {
 	addr  string
 	topic string
-	aead  cipher.AEAD
+	aead  cipher.AEAD // payload key; the signalling key comes from the handshake
+	psk   string
 
 	out  chan Message
 	stop chan struct{}
 	once sync.Once
+
+	sendMu sync.Mutex
+	link   *signalConn
 }
 
-// The signalling channel is self-hosted, so it carries no separate secret: the
-// topic and the payload key are fixed. What travels here is only the peer's
-// public UDP endpoint, and the data channel still authenticates with the
-// tunnel's own secret (or anonymous ECDH when it has none).
-const signalSecret = "tuberl-signal-v1"
-
-func newSignal(addr, _ string) Transport {
+// The signalling channel needs no shared secret: what the payload key protects
+// is only the peer's public endpoint, and the handshake below encrypts the
+// channel itself.
+func newSignal(addr, psk string) Transport {
 	return &signalTransport{
 		addr:  strings.TrimSpace(addr),
-		topic: topicFor(signalSecret),
-		aead:  keyFor(signalSecret),
+		topic: topicFor(psk),
+		aead:  keyFor(psk),
+		psk:   psk,
 		out:   make(chan Message, 16),
 		stop:  make(chan struct{}),
 	}
@@ -278,28 +379,20 @@ func (t *signalTransport) Close() error {
 	return nil
 }
 
+// Publish reuses the long lived connection; if it is not up yet the caller can
+// simply try again on the next tick.
 func (t *signalTransport) Publish(role, endpoint, endpoint6, instance string) error {
 	payload, err := encodePayload(t.aead, role, endpoint, endpoint6, instance)
 	if err != nil {
 		return err
 	}
-	conn, err := net.DialTimeout("tcp", t.addr, 5*time.Second)
-	if err != nil {
-		return err
+	t.sendMu.Lock()
+	link := t.link
+	t.sendMu.Unlock()
+	if link == nil {
+		return fmt.Errorf("rendezvous: signalling link is not up")
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	if err := writeFrame(conn, "PUB "+t.topic+" "+payload); err != nil {
-		return err
-	}
-	reply, err := readFrame(conn)
-	if err != nil {
-		return err
-	}
-	if !strings.HasPrefix(reply, "OK") {
-		return fmt.Errorf("rendezvous: publish rejected: %s", reply)
-	}
-	return nil
+	return link.send("PUB " + t.topic + " " + payload)
 }
 
 func (t *signalTransport) loop() {
@@ -330,10 +423,58 @@ func (t *signalTransport) stream() error {
 	}
 	defer conn.Close()
 
+	// handshake: one round trip, everything after it is encrypted
+	curve := ecdh.X25519()
+	private, err := curve.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	if err := writeFrame(conn, "HELLO "+base64.RawURLEncoding.EncodeToString(private.PublicKey().Bytes())); err != nil {
+		return err
+	}
+	welcome, err := readFrame(conn)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(welcome, "WELCOME ") {
+		return fmt.Errorf("rendezvous: bad welcome")
+	}
+	serverPub, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(welcome, "WELCOME "))
+	if err != nil {
+		return err
+	}
+	peerKey, err := curve.NewPublicKey(serverPub)
+	if err != nil {
+		return err
+	}
+	shared, err := private.ECDH(peerKey)
+	if err != nil {
+		return err
+	}
+	aead, err := sessionKey(shared)
+	if err != nil {
+		return err
+	}
+	link := &signalConn{conn: conn, aead: aead}
+
+	t.sendMu.Lock()
+	t.link = link
+	t.sendMu.Unlock()
+	defer func() {
+		t.sendMu.Lock()
+		if t.link == link {
+			t.link = nil
+		}
+		t.sendMu.Unlock()
+	}()
+
+	if err := link.send("SUB " + t.topic); err != nil {
+		return err
+	}
+
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
-		// keep the subscription alive and notice a dead link
 		ticker := time.NewTicker(45 * time.Second)
 		defer ticker.Stop()
 		for {
@@ -344,8 +485,7 @@ func (t *signalTransport) stream() error {
 			case <-done:
 				return
 			case <-ticker.C:
-				_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-				if err := writeFrame(conn, "PING"); err != nil {
+				if err := link.send("PING"); err != nil {
 					conn.Close()
 					return
 				}
@@ -353,20 +493,20 @@ func (t *signalTransport) stream() error {
 		}
 	}()
 
-	if err := writeFrame(conn, "SUB "+t.topic); err != nil {
-		return err
-	}
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(subIdle))
-		frame, err := readFrame(conn)
+		raw, err := readFrame(conn)
+		if err != nil {
+			return err
+		}
+		line, err := openFrame(aead, raw)
 		if err != nil {
 			return err
 		}
 		switch {
-		case frame == "OK", frame == "PONG":
-			// handshake / keepalive answer
-		case strings.HasPrefix(frame, "MSG "):
-			msg, ok := decodePayload(t.aead, strings.TrimPrefix(frame, "MSG "))
+		case line == "OK", line == "PONG":
+		case strings.HasPrefix(line, "MSG "):
+			msg, ok := decodePayload(t.aead, strings.TrimPrefix(line, "MSG "))
 			if !ok {
 				continue
 			}
